@@ -94,6 +94,7 @@
   "menu.file":              "File",
   "menu.edit_settings":     "Settings",
   "menu.load_settings":     "Open Settings File",
+  "menu.load_default":      "Default Settings",
   "menu.load_version":      "Open VERSION File",
   "menu.exit":              "Exit",
   "menu.edit":              "Edit",

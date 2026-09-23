@@ -1,8 +1,12 @@
 # What's new in vNEXT
 
+## New features
+
+
+
 ## Improvements
 
-- GitHook: changed button label "Bump _ Commit" → "Bump & Commit"
+
 
 ---
 
@@ -10,6 +14,8 @@
 
 ## Neue Features
 
+
+
 ## Verbesserungen
 
-- GitHook: Änderung des Button-Texts "Bump _ Commit" → "Bump & Commit"
+

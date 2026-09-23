@@ -94,6 +94,7 @@
   "menu.file":              "Datei",
   "menu.edit_settings":     "Einstellungen",
   "menu.load_settings":     "Settings-Datei \u00f6ffnen",
+  "menu.load_default":      "Standard-Einstellungen",
   "menu.load_version":      "VERSION \u00f6ffnen",
   "menu.exit":              "Beenden",
   "menu.edit":              "Bearbeiten",

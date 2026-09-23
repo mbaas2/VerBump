@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("VerBump.DemoRunner")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+5ed6597d64a56373aacf930b2dfc991608a5483f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d55695aeed6ebacce6a3f53171de33d5a846f734")]
 [assembly: System.Reflection.AssemblyProductAttribute("VerBump.DemoRunner")]
 [assembly: System.Reflection.AssemblyTitleAttribute("VerBump.DemoRunner")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

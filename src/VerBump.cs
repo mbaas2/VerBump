@@ -562,6 +562,8 @@ public static class VerBump {
         public ContextMenuStrip ListDropdown;   // list picker popup (for screenshot mode)
     }
 
+    record EntryDisplayInfo(ProjectEntry Entry, string FilePath, bool IsUnsaved);
+
 // ── Theme (OS-aware dark/light) ───────────────────────────────────────────────
 
 static class Theme {
@@ -746,67 +748,71 @@ Screenshot automation:
             }
         } catch (Exception ex) { Log.Write("Run/version", ex); }
 
-        // unsaved mode: VERSION/folder args without --bump/--check → skip settings file entirely
-        bool unsavedMode = InitialVersionPaths.Count > 0 && OverrideSettingsPath == null
-                        && SilentBumpPart < 0 && !CheckMode;
-
-        string   jsonPath = null;
-        Settings settings = new();
-
-        if (!unsavedMode) {
-            jsonPath = OverrideSettingsPath ?? Path.Combine(appDataDir, "VerBump-settings.json");
-            if (!File.Exists(jsonPath)) {
-                var dummy = new Settings {
-                    IgnoreDirs  = [..DefaultIgnoreDirs],
-                    IgnoreFiles = [..DefaultIgnoreFiles],
-                    Paths = new List<ProjectEntry> {
-                        new ProjectEntry { Path = @"C:\Beispiel\Pfad1", Scheme = "semver" }
-                    }
-                };
-                File.WriteAllText(jsonPath, JsonSerializer.Serialize(dummy, new JsonSerializerOptions { WriteIndented = true }));
-                using var md = new Form {
-                    Text = "VerBump", Width = 520, Height = 150,
-                    StartPosition = FormStartPosition.CenterScreen,
-                    FormBorderStyle = FormBorderStyle.FixedDialog,
-                    MaximizeBox = false, MinimizeBox = false,
-                    BackColor = bgMid, ForeColor = fgW,
-                };
-                new Label { Parent = md, Left = 16, Top = 16, Width = 480, Height = 52,
-                    Text = L.T("settings.created", jsonPath),
-                    Font = new Font("Segoe UI", 9F), ForeColor = fgW };
-                var mdOk = new Button { Parent = md, Text = L.T("btn.ok"), Left = 412, Top = 74, Width = 80, Height = 28,
-                    FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW,
-                    DialogResult = DialogResult.OK };
-                md.AcceptButton = mdOk;
-                md.ShowDialog();
-                return;
-            }
-            try { settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(jsonPath), new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new Settings(); }
-            catch (Exception ex) { Log.Write("Run/json", ex); MessageBox.Show(L.T("error.json", ex.Message)); return; }
-            if (OverrideSettingsPath != null) { AddToHistory(appConfig.RecentSettings, OverrideSettingsPath, appConfig.HistoryMaxLength); SaveAppConfig(appConfig); }
-        }
-
-        // ── Silent bump from Explorer context menu (--bump=N) ─────────────────
         string singleVersionPath = InitialVersionPaths.Count > 0 ? InitialVersionPaths[0] : null;
-        if (SilentBumpPart >= 0 && singleVersionPath != null) {
-            RunSilentBump(settings, singleVersionPath, SilentBumpPart);
-            return;
-        }
-
-        // ── Check mode (--check): used by git pre-commit hook ─────────────────
         if (CheckMode && singleVersionPath == null) {
             string v = Path.Combine(Directory.GetCurrentDirectory(), "VERSION");
             if (File.Exists(v)) singleVersionPath = v;
         }
+
+        // Auto-discover local settings file if none was explicitly given
+        if (OverrideSettingsPath == null && singleVersionPath != null && File.Exists(singleVersionPath)) {
+            string discovered = FindSettingsFileForVersion(singleVersionPath);
+            if (discovered != null) {
+                OverrideSettingsPath = discovered;
+            }
+        }
+
+        string   jsonPath = OverrideSettingsPath ?? Path.Combine(appDataDir, "VerBump-settings.json");
+        Settings settings = new();
+
+        if (File.Exists(jsonPath)) {
+            try { settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(jsonPath), new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new Settings(); }
+            catch (Exception ex) { Log.Write("Run/json", ex); MessageBox.Show(L.T("error.json", ex.Message)); return; }
+        } else if (OverrideSettingsPath == null) {
+            var dummy = new Settings {
+                IgnoreDirs  = [..DefaultIgnoreDirs],
+                IgnoreFiles = [..DefaultIgnoreFiles],
+                Paths = new List<ProjectEntry> {
+                    new ProjectEntry { Path = @"C:\Beispiel\Pfad1", Scheme = "semver" }
+                }
+            };
+            File.WriteAllText(jsonPath, JsonSerializer.Serialize(dummy, new JsonSerializerOptions { WriteIndented = true }));
+            using var md = new Form {
+                Text = "VerBump", Width = 520, Height = 150,
+                StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false,
+                BackColor = bgMid, ForeColor = fgW,
+            };
+            new Label { Parent = md, Left = 16, Top = 16, Width = 480, Height = 52,
+                Text = L.T("settings.created", jsonPath),
+                Font = new Font("Segoe UI", 9F), ForeColor = fgW };
+            var mdOk = new Button { Parent = md, Text = L.T("btn.ok"), Left = 412, Top = 74, Width = 80, Height = 28,
+                FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW,
+                DialogResult = DialogResult.OK };
+            md.AcceptButton = mdOk;
+            md.ShowDialog();
+            return;
+        }
+
+        if (OverrideSettingsPath != null) {
+            AddToHistory(appConfig.RecentSettings, OverrideSettingsPath, appConfig.HistoryMaxLength);
+            SaveAppConfig(appConfig);
+        }
+
+        // ── Silent bump from Explorer context menu (--bump=N) ─────────────────
+        if (SilentBumpPart >= 0 && singleVersionPath != null) {
+            RunSilentBump(settings, singleVersionPath, SilentBumpPart, jsonPath);
+            return;
+        }
+
+        // ── Check mode (--check): used by git pre-commit hook ─────────────────
         HashSet<string> checkIgnoreDirs  = null;
         List<string>    checkIgnoreFiles = null;
         int             checkStagedCount = -1;   // ≥0 = git available; -1 = fallback
         if (CheckMode && singleVersionPath != null) {
             string vf = Path.GetFullPath(singleVersionPath);
-            var matchingEntry = settings.Paths?.FirstOrDefault(p => {
-                try { return string.Equals(Path.GetFullPath(Path.Combine(p.Path.Trim('"'), "VERSION")), vf, StringComparison.OrdinalIgnoreCase); }
-                catch { return false; }
-            });
+            var matchingEntry = FindMatchingEntry(settings, vf, jsonPath);
             var ce = matchingEntry ?? new ProjectEntry { Path = Path.GetDirectoryName(vf) ?? "", Scheme = "semver" };
             checkIgnoreDirs  = BuildEffectiveIgnoreDirs(settings, ce);
             checkIgnoreFiles = BuildEffectiveIgnoreFiles(settings, ce);
@@ -851,14 +857,40 @@ Screenshot automation:
             };
         }
 
-        bool willHaveUnsavedEntry = unsavedMode;
+        // ── Collect project entries to display in UI ──
+        var displayEntries = new List<EntryDisplayInfo>();
+
+        if (CheckMode && singleVersionPath != null) {
+            displayEntries.Add(new EntryDisplayInfo(settings.Paths[0], Path.GetFullPath(singleVersionPath), false));
+        } else if (InitialVersionPaths.Count > 0) {
+            foreach (string vp in InitialVersionPaths) {
+                if (!File.Exists(vp)) continue;
+                string target = Path.GetFullPath(vp);
+                var match = FindMatchingEntry(settings, target, jsonPath);
+                if (match != null) {
+                    displayEntries.Add(new EntryDisplayInfo(match, target, false));
+                } else {
+                    string clean = Path.GetDirectoryName(target);
+                    var unsaved = new ProjectEntry { Path = clean, Format = "[sem]", ResetOnBump = true };
+                    displayEntries.Add(new EntryDisplayInfo(unsaved, target, true));
+                }
+            }
+        } else {
+            foreach (var e in settings.Paths) {
+                string clean = ResolveProjectPath(e.Path, jsonPath);
+                string vf = Path.Combine(clean, "VERSION");
+                if (File.Exists(vf)) {
+                    displayEntries.Add(new EntryDisplayInfo(e, Path.GetFullPath(vf), false));
+                }
+            }
+        }
 
         string formTitle = $"VerBump  v{appVersion}";
-        if (unsavedMode) {
+        if (InitialVersionPaths.Count > 0 && !CheckMode) {
             formTitle = InitialVersionPaths.Count == 1
                 ? $"VerBump  v{appVersion}  —  {Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(InitialVersionPaths[0])))}"
                 : $"VerBump  v{appVersion}  —  {L.T("form.projects_count", InitialVersionPaths.Count)}";
-        } else if (OverrideSettingsPath != null) {
+        } else if (OverrideSettingsPath != null && !CheckMode) {
             formTitle = $"VerBump  v{appVersion}  —  {Path.GetFileName(OverrideSettingsPath)}";
         }
         int MeasureRowWidth(ProjectEntry entry) {
@@ -875,17 +907,8 @@ Screenshot automation:
         }
 
         int requestedRowWidth = 680;
-        foreach (var entry in willHaveUnsavedEntry ? [] : settings.Paths) {
-            string cleanPath = entry.Path.Trim().TrimEnd(Path.DirectorySeparatorChar, '/');
-            string vFile = Path.Combine(cleanPath, "VERSION");
-            if (!File.Exists(vFile)) continue;
-            requestedRowWidth = Math.Max(requestedRowWidth, MeasureRowWidth(entry));
-        }
-        if (willHaveUnsavedEntry) foreach (string versionPath in InitialVersionPaths) {
-            if (!File.Exists(versionPath)) continue;
-            string target = Path.GetFullPath(versionPath);
-            string cleanPath = Path.GetDirectoryName(target);
-            requestedRowWidth = Math.Max(requestedRowWidth, MeasureRowWidth(new ProjectEntry { Path = cleanPath, Scheme = "semver", ResetOnBump = true }));
+        foreach (var item in displayEntries) {
+            requestedRowWidth = Math.Max(requestedRowWidth, MeasureRowWidth(item.Entry));
         }
         int requestedContentWidth = requestedRowWidth;
         var workingArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 900);
@@ -897,7 +920,7 @@ Screenshot automation:
         int extraH = (CheckMode && singleVersionPath != null) ? hookBannerH : 0;
         using var form = new Form {
             Text = formTitle,
-            Width = requestedFormWidth, Height = 80 + (willHaveUnsavedEntry ? InitialVersionPaths.Count : settings.Paths.Count) * 55 + 138 + extraH,
+            Width = requestedFormWidth, Height = 80 + displayEntries.Count * 55 + 138 + extraH,
             StartPosition = FormStartPosition.CenterScreen,
             KeyPreview = true,
             BackColor = bgMid, ForeColor = fgW
@@ -1217,15 +1240,15 @@ Screenshot automation:
 
         var toolTip = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300, ReshowDelay = 200 };
 
-        foreach (var entry in willHaveUnsavedEntry ? [] : settings.Paths) {
-            string cleanPath = entry.Path.Trim().TrimEnd(Path.DirectorySeparatorChar, '/');
-            string vFile = Path.Combine(cleanPath, "VERSION");
-            if (!File.Exists(vFile)) continue;
+        foreach (var item in displayEntries) {
+            var entry = item.Entry;
+            string vFile = item.FilePath;
+            bool isUnsaved = item.IsUnsaved;
 
             string currentV = File.ReadAllText(vFile).Trim();
             string projectName = !string.IsNullOrWhiteSpace(entry.Name)
                 ? entry.Name
-                : Path.GetFileName(cleanPath) ?? L.T("project.unnamed");
+                : Path.GetFileName(Path.GetDirectoryName(vFile)) ?? L.T("project.unnamed");
             IVersionScheme scheme = SchemeFactory.Create(entry, settings.Lists);
 
             if (scheme.HasDateTokens)
@@ -1334,7 +1357,12 @@ Screenshot automation:
             table.Controls.Add(lbl,       2, 0);
             table.Controls.Add(tb,        3, 0);
             table.Controls.Add(buttonPanel, 4, 0);
-            var strip = new Panel { Width = 5, Dock = DockStyle.Left, BackColor = Theme.Sep, Cursor = Cursors.Help };
+            var strip = new Panel {
+                Width = 5,
+                Dock = DockStyle.Left,
+                BackColor = isUnsaved ? Color.FromArgb(80, 130, 200) : Theme.Sep,
+                Cursor = isUnsaved ? Cursors.Default : Cursors.Help
+            };
             selectionPanel.Controls.Add(strip);
             selectionPanel.Controls.Add(table);
             mainPanel.Controls.Add(selectionPanel);
@@ -1357,101 +1385,20 @@ Screenshot automation:
             AttachRowEvents(selectionPanel); AttachRowEvents(table);
             AttachRowEvents(lbl); AttachRowEvents(lblHotkey); AttachRowEvents(iconBox); AttachRowEvents(strip);
             AttachRowEvents(buttonPanel);
-            uiEntries.Add(new ProjectUI { SelectionPanel = selectionPanel, StatusStrip = strip, VersionBox = tb, FilePath = vFile, OriginalVersion = currentV, Scheme = scheme, Backup = entry.Backup, Entry = entry, ListDropdown = rowDropdown });
+            uiEntries.Add(new ProjectUI {
+                SelectionPanel = selectionPanel,
+                StatusStrip = strip,
+                VersionBox = tb,
+                FilePath = vFile,
+                OriginalVersion = currentV,
+                Scheme = scheme,
+                Backup = entry.Backup,
+                Entry = entry,
+                IsUnsaved = isUnsaved,
+                ListDropdown = rowDropdown
+            });
         }
-
-        // ── Unsaved entries: VERSION paths passed via CLI (unsaved mode) ──────────
-        if (willHaveUnsavedEntry) foreach (string versionPath in InitialVersionPaths) {
-            if (!File.Exists(versionPath)) continue;
-            string target      = Path.GetFullPath(versionPath);
-            string cleanPath   = Path.GetDirectoryName(target);
-            string currentV    = File.ReadAllText(target).Trim();
-            string projectName = Path.GetFileName(cleanPath) ?? target;
-            var entry  = new ProjectEntry { Path = cleanPath, Scheme = "semver", ResetOnBump = true };
-            IVersionScheme scheme = SchemeFactory.Create(entry, settings.Lists);
-
-            var selectionPanel = new Panel { Width = requestedRowWidth, Height = 50, Margin = new Padding(0, 3, 0, 3), BackColor = Color.Transparent };
-            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(14, 3, 3, 3) };
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42F));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 22F));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 172F));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            int hotkeyIndex = uiEntries.Count;
-            string hotkeyChar = hotkeyIndex < 26 ? ((char)('A' + hotkeyIndex)).ToString()
-                              : hotkeyIndex < 36 ? ((char)('0' + hotkeyIndex - 26)).ToString()
-                              : "";
-            var lblHotkey = new Label { Text = hotkeyChar, Width = 18, Height = 44,
-                Font = new Font("Segoe UI", 8F), ForeColor = Theme.FgMuted,
-                TextAlign = ContentAlignment.MiddleCenter };
-            var lbl = new Label { Text = projectName, Width = 172, Height = 44,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
-            toolTip.SetToolTip(lbl, target);
-            var tb = new TextBox { Text = currentV, Width = 110, Height = 23, Margin = new Padding(0, 10, 0, 0),
-                BackColor = bgLight, ForeColor = fgW,
-                BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 10F) };
-            int entryIndex = uiEntries.Count;
-            tb.Enter   += (s, e) => { selectedIndex = entryIndex; updateSelection(); };
-            tb.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Return) { e.Handled = true; e.SuppressKeyPress = true; btnOk.PerformClick(); }
-                if (e.KeyCode == Keys.Escape) { e.Handled = true; e.SuppressKeyPress = true; btnCan.PerformClick(); }
-            };
-            tb.TextChanged += (s, e) => {
-                if (tb.BackColor != Color.DarkGreen)
-                    tb.BackColor = scheme.Matches(tb.Text.Trim()) ? bgLight : Color.FromArgb(110, 50, 0);
-                updateCommitButton();
-            };
-            var rowDropdown2 = AttachVersionHints(tb, scheme);
-            var buttonPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(5, 5, 0, 0) };
-            var labels = scheme.GetButtonLabels();
-            for (int i = 0; i < labels.Count; i++) {
-                if (labels[i] == null) continue;
-                int partIndex = i; var tbC = tb; var schC = scheme;
-                var btnFont2 = new Font("Segoe UI", 8F);
-                int btnW2 = Math.Max(50, TextRenderer.MeasureText(labels[i] + "+", btnFont2).Width + 16);
-                var btn = new Button { Text = labels[i] + "+", Width = btnW2, Height = 28,
-                    FlatStyle = FlatStyle.Flat, BackColor = bgBtn, Font = btnFont2 };
-                btn.Click += (s, e) => {
-                    selectedIndex = entryIndex;
-                    updateSelection();
-                    string before = tbC.Text.Trim();
-                    undoStack.Push((entryIndex, before, labels[partIndex] + "+"));
-                    updateUndoItem();
-                    tbC.Text = schC.Bump(before, partIndex);
-                    tbC.BackColor = Color.DarkGreen;
-                };
-                buttonPanel.Controls.Add(btn);
-            }
-            var iconBox = new PictureBox { Width = 36, Height = 36, Margin = new Padding(0, 7, 0, 0),
-                SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent, Visible = false };
-            table.Controls.Add(iconBox, 0, 0);
-            table.Controls.Add(lblHotkey, 1, 0);
-            table.Controls.Add(lbl, 2, 0);
-            table.Controls.Add(tb, 3, 0);
-            table.Controls.Add(buttonPanel, 4, 0);
-            var strip = new Panel { Width = 5, Dock = DockStyle.Left, BackColor = Color.FromArgb(80, 130, 200), Cursor = Cursors.Default };
-            selectionPanel.Controls.Add(strip);
-            selectionPanel.Controls.Add(table);
-            mainPanel.Controls.Add(selectionPanel);
-            int rowIdx2 = uiEntries.Count;
-            void AttachRowEvents2(Control c) {
-                c.MouseDoubleClick += (s, e) => { };   // unsaved: no settings to open
-                c.MouseDown += (s, e) => {
-                    if (e.Button == MouseButtons.Left) {
-                        selectedIndex = rowIdx2; updateSelection();
-                    } else if (e.Button == MouseButtons.Right) {
-                        ctxTargetIndex = rowIdx2; selectedIndex = rowIdx2; updateSelection();
-                        rowCtx.Show((Control)s, e.Location);
-                    }
-                };
-            }
-            AttachRowEvents2(selectionPanel); AttachRowEvents2(table);
-            AttachRowEvents2(lbl); AttachRowEvents2(lblHotkey); AttachRowEvents2(iconBox); AttachRowEvents2(strip);
-            AttachRowEvents2(buttonPanel);
-            uiEntries.Add(new ProjectUI { SelectionPanel = selectionPanel, StatusStrip = strip, VersionBox = tb,
-                FilePath = target, OriginalVersion = currentV, Scheme = scheme, Backup = false, Entry = entry, IsUnsaved = true, ListDropdown = rowDropdown2 });
-            selectedIndex = uiEntries.Count - 1;
-        }
+        if (uiEntries.Count > 0) selectedIndex = 0;
 
         if (uiEntries.Count == 0) {
             var msgFont = new Font("Segoe UI", 9F);
@@ -1582,6 +1529,7 @@ Screenshot automation:
 
         void LoadSettingsFile(string path) {
             path = NormalizeHistoryPath(path);
+            InitialVersionPaths.Clear();
             OverrideSettingsPath = path;
             AddToHistory(appConfig.RecentSettings, path, appConfig.HistoryMaxLength);
             SaveAppConfig(appConfig);
@@ -1610,6 +1558,15 @@ Screenshot automation:
                 if (ofd.ShowDialog(form) == DialogResult.OK) LoadSettingsFile(ofd.FileName);
             };
             menuLoadSett.DropDownItems.Add(browse);
+
+            string defaultSettingsPath = Path.Combine(appDataDir, "VerBump-settings.json");
+            if (OverrideSettingsPath != null && File.Exists(defaultSettingsPath)) {
+                bool isDef = string.Equals(jsonPath, defaultSettingsPath, StringComparison.OrdinalIgnoreCase);
+                var defaultItem = new ToolStripMenuItem(L.T("menu.load_default")) {
+                    ForeColor = isDef ? colDim : colFg, BackColor = darkBg, ToolTipText = defaultSettingsPath };
+                defaultItem.Click += (s, e) => LoadSettingsFile(defaultSettingsPath);
+                menuLoadSett.DropDownItems.Add(defaultItem);
+            }
             if (appConfig.FavoriteSettings.Count > 0) {
                 menuLoadSett.DropDownItems.Add(new ToolStripSeparator());
                 foreach (var fav in appConfig.FavoriteSettings) {
@@ -2336,8 +2293,8 @@ Screenshot automation:
             Text = L.T("hook.label"),
         };
         // ── Save / Cancel ─────────────────────────────────────────────────────
-        var btnCancel = new Button { Parent = dlg, Text = L.T("btn.cancel"), Left = 396, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW, Font = fUI, DialogResult = DialogResult.Cancel };
-        var btnSave   = new Button { Parent = dlg, Text = L.T("btn.save"),   Left = 504, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW, Font = new Font("Segoe UI", 10F, FontStyle.Bold) };
+        var btnCancel = new Button { Parent = dlg, Text = L.T("btn.cancel"), Left = 380, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW, Font = fUI, DialogResult = DialogResult.Cancel };
+        var btnSave   = new Button { Parent = dlg, Text = L.T("btn.save"),   Left = 488, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW, Font = new Font("Segoe UI", 10F, FontStyle.Bold) };
         new ToolTip().SetToolTip(btnSave,   L.T("btn.save_tip"));
         new ToolTip().SetToolTip(btnCancel, L.T("btn.cancel_tip"));
         dlg.CancelButton = btnCancel;
@@ -2784,16 +2741,75 @@ Screenshot automation:
         if (list.Count > maxLen) list.RemoveRange(maxLen, list.Count - maxLen);
     }
 
-    static void RunSilentBump(Settings settings, string versionFilePath, int partIndex) {
+    static string FindSettingsFileForVersion(string versionFilePath) {
+        if (string.IsNullOrWhiteSpace(versionFilePath)) return null;
+        try {
+            string fullPath = Path.GetFullPath(versionFilePath);
+            string dir = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
+            string gitDir = FindGitDir(dir);
+            string gitRoot = gitDir != null ? Path.GetDirectoryName(gitDir) : null;
+
+            while (!string.IsNullOrEmpty(dir)) {
+                string c1 = Path.Combine(dir, "verbump-settings.json");
+                if (File.Exists(c1)) return NormalizeHistoryPath(c1);
+                string c2 = Path.Combine(dir, "verbump-settings.json5");
+                if (File.Exists(c2)) return NormalizeHistoryPath(c2);
+
+                if (gitRoot != null && string.Equals(Path.GetFullPath(dir).TrimEnd('\\', '/'),
+                                                     Path.GetFullPath(gitRoot).TrimEnd('\\', '/'),
+                                                     StringComparison.OrdinalIgnoreCase))
+                    break;
+
+                string parent = Path.GetDirectoryName(dir);
+                if (parent == dir || string.IsNullOrEmpty(parent)) break;
+                dir = parent;
+            }
+        } catch (Exception ex) { Log.Write("FindSettingsFileForVersion", ex); }
+        return null;
+    }
+
+    static string ResolveProjectPath(string entryPath, string jsonPath) {
+        if (string.IsNullOrWhiteSpace(entryPath)) return "";
+        string raw = entryPath.Trim('"', ' ').TrimEnd(Path.DirectorySeparatorChar, '/');
+        if (Path.IsPathRooted(raw)) return raw;
+        if (!string.IsNullOrEmpty(jsonPath)) {
+            string baseDir = Path.GetDirectoryName(Path.GetFullPath(jsonPath));
+            if (!string.IsNullOrEmpty(baseDir)) return Path.GetFullPath(Path.Combine(baseDir, raw));
+        }
+        return Path.GetFullPath(raw);
+    }
+
+    static ProjectEntry FindMatchingEntry(Settings settings, string versionFilePath, string jsonPath) {
+        if (settings?.Paths == null || string.IsNullOrWhiteSpace(versionFilePath)) return null;
+        try {
+            string vf = Path.GetFullPath(versionFilePath);
+            string targetDir = Directory.Exists(vf) ? vf : Path.GetDirectoryName(vf);
+
+            return settings.Paths.FirstOrDefault(p => {
+                if (string.IsNullOrWhiteSpace(p?.Path)) return false;
+                try {
+                    string resolved = ResolveProjectPath(p.Path, jsonPath);
+
+                    if (string.Equals(resolved.TrimEnd('\\', '/'), targetDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                        return true;
+
+                    string pv = Path.GetFullPath(Path.Combine(resolved, "VERSION"));
+                    if (string.Equals(pv, vf, StringComparison.OrdinalIgnoreCase))
+                        return true;
+
+                    if (string.Equals(resolved, vf, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                } catch { }
+                return false;
+            });
+        } catch (Exception ex) { Log.Write("FindMatchingEntry", ex); return null; }
+    }
+
+    static void RunSilentBump(Settings settings, string versionFilePath, int partIndex, string jsonPath = null) {
         string versionFile = Path.GetFullPath(versionFilePath);
 
         // Find matching project entry (for scheme + backup settings)
-        ProjectEntry entry = settings.Paths?.FirstOrDefault(p => {
-            try {
-                string pv = Path.GetFullPath(Path.Combine(p.Path.Trim('"'), "VERSION"));
-                return string.Equals(pv, versionFile, StringComparison.OrdinalIgnoreCase);
-            } catch { return false; }
-        }) ?? new ProjectEntry(); // default: SemVer
+        ProjectEntry entry = FindMatchingEntry(settings, versionFile, jsonPath) ?? new ProjectEntry(); // default: SemVer
 
         IVersionScheme scheme = SchemeFactory.Create(entry, settings.Lists);
 
