@@ -1,1 +1,1 @@
-var VERBUMP_VERSION = "1.1.10";
+var VERBUMP_VERSION = "1.2.0";
