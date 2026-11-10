@@ -3,7 +3,7 @@
 :: Requires a built VerBump.DemoRunner.exe and a demo settings file.
 :: Run from the repo root.
 
-set EXE=src\VerBump.DemoRunner\bin\Release\net8.0-windows\VerBump.DemoRunner.exe
+set EXE=src\VerBump.DemoRunner\bin\Release\net10.0-windows\VerBump.DemoRunner.exe
 set DEMO=src\screenshot-demo.json
 set OUT=docs\screenshots
 :: Which project entry to show in settings screenshot (0-based index)

@@ -36,7 +36,7 @@ Windows 10/11 · x64 · Self-contained
 
 ## Building from source
 
-Requires [.NET 8 SDK](https://dotnet.microsoft.com/download).
+Requires [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```bash
 # Debug build
@@ -46,7 +46,7 @@ dotnet build src/VerBump.csproj
 dotnet publish src/VerBump.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
 
-Output: `src/bin/Release/net8.0-windows/win-x64/publish/VerBump.exe`
+Output: `src/bin/Release/net10.0-windows/win-x64/publish/VerBump.exe`
 
 ## Support
 

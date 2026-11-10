@@ -168,6 +168,8 @@ public class FormatScheme : IVersionScheme {
     readonly Dictionary<string, string[]> _lists;
 
     public bool HasDateTokens { get; }
+    public string MissingList => _interactive.Select(c => c.Token).OfType<NamedListToken>()
+        .Select(n => n.ListName).FirstOrDefault(name => !_lists.TryGetValue(name, out var values) || values == null || values.Length == 0);
 
     string[] Resolve(NamedListToken n) =>
         _lists.TryGetValue(n.ListName, out var v) && v.Length > 0 ? v : new[] { "?" };
@@ -735,6 +737,7 @@ Screenshot automation:
         Color bgLight  = Theme.BgLight;
         Color bgBtn    = Theme.BgBtn;
         Color fgW      = Theme.Fg;
+        Color changedBg = Theme.IsDark ? Color.FromArgb(0, 90, 45) : Color.FromArgb(190, 235, 202);
         Color fgDim    = Theme.FgDim;
         Color selBg    = Theme.Selected;
 
@@ -1054,6 +1057,7 @@ Screenshot automation:
         var ctxTag           = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
         var ctxTagPush       = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
         var ctxAddToSettings = new ToolStripMenuItem(L.T("toolbar.add_project")) { ForeColor = fgW };
+        var ctxLocalSettings = new ToolStripMenuItem(L.T("settings.local_config")) { ForeColor = fgW };
         var ctxHook          = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
         var ctxBottomSep    = new ToolStripSeparator();
         rowCtx.Items.Add(ctxEdit);
@@ -1065,6 +1069,7 @@ Screenshot automation:
         rowCtx.Items.Add(ctxHook);
         rowCtx.Items.Add(ctxBottomSep);
         rowCtx.Items.Add(ctxAddToSettings);
+        rowCtx.Items.Add(ctxLocalSettings);
         rowCtx.BackColor           = bgMid;
         ctxEdit.BackColor          = bgMid;
         ctxExplore.BackColor       = bgMid;
@@ -1079,6 +1084,7 @@ Screenshot automation:
             ctxEdit.Visible          = ok && !uiEntries[ctxTargetIndex].IsUnsaved;
             ctxExplore.Visible       = ok;
             ctxAddToSettings.Visible = ok && uiEntries[ctxTargetIndex].IsUnsaved;
+            ctxLocalSettings.Visible = ok;
             if (ok) {
                 string fp = uiEntries[ctxTargetIndex].FilePath;
                 bool alreadyFav = fp != null && appConfig.FavoriteVersions.Any(
@@ -1147,7 +1153,24 @@ Screenshot automation:
                 else                     { InstallGitHook(gitRoot); setStatus(L.T("hook.installed_ok"), false); }
             } catch (Exception ex) { setStatus(ex.Message, true); }
         };
-        ctxAddToSettings.Click += (s, e) => {
+        void OpenLocalSettings() {
+            if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
+            var ui = uiEntries[ctxTargetIndex];
+            string dir = Path.GetDirectoryName(Path.GetFullPath(ui.FilePath));
+            string localPath = Path.Combine(dir, "verbump-settings.json");
+            string localJson5 = Path.Combine(dir, "verbump-settings.json5");
+            if (!File.Exists(localPath) && File.Exists(localJson5)) localPath = localJson5;
+            try {
+                var local = File.Exists(localPath)
+                    ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(localPath), new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new Settings()
+                    : new Settings { Paths = [new ProjectEntry { Path = ".", Name = ui.Entry.Name, Format = SchemeFactory.FormatFor(ui.Entry) }] };
+                int index = local.Paths.IndexOf(FindMatchingEntry(local, ui.FilePath, localPath));
+                ShowSettingsDialog(form, local, localPath, Math.Max(0, index));
+                if (ShouldRestart) OverrideSettingsPath = localPath;
+            } catch (Exception ex) { MessageBox.Show(L.T("error.save", ex.Message)); }
+        }
+        ctxLocalSettings.Click += (s, e) => OpenLocalSettings();
+        void AddProjectToSettings() {
             if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
             var ui = uiEntries[ctxTargetIndex];
             if (!ui.IsUnsaved) return;
@@ -1221,7 +1244,7 @@ Screenshot automation:
             if (File.Exists(pickedJson)) {
                 try { targetSettings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(pickedJson),
                     new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new(); }
-                catch { targetSettings = new(); }
+                catch (Exception ex) { setStatus(L.T("error.json", ex.Message), true); return; }
             }
             targetSettings.Paths.Add(ui.Entry);
             try {
@@ -1236,7 +1259,8 @@ Screenshot automation:
                 ui.StatusStrip.BackColor = Color.FromArgb(80, 80, 80);
                 setStatus(L.T("toolbar.add_project_ok"), false);
             }
-        };
+        }
+        ctxAddToSettings.Click += (s, e) => AddProjectToSettings();
 
         var toolTip = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300, ReshowDelay = 200 };
 
@@ -1309,7 +1333,7 @@ Screenshot automation:
                 if (e.KeyCode == Keys.Escape) { e.Handled = true; e.SuppressKeyPress = true; btnCan.PerformClick(); }
             };
             tb.TextChanged += (s, e) => {
-                if (tb.BackColor != Color.DarkGreen)
+                if (tb.BackColor != changedBg)
                     tb.BackColor = scheme.Matches(tb.Text.Trim()) ? bgLight : Color.FromArgb(110, 50, 0);
                 updateCommitButton();
             };
@@ -1334,12 +1358,16 @@ Screenshot automation:
                 btn.Click += (s, e) => {
                     selectedIndex = entryIndex;
                     updateSelection();
+                    if (schemeCaptured is FormatScheme fs && fs.MissingList is string missing) {
+                        MessageBox.Show(L.T("settings.missing_list", missing, "{#" + missing + "}"), "VerBump");
+                        return;
+                    }
                     string before = tbCaptured.Text.Trim();
                     string after  = schemeCaptured.Bump(before, partIndex);
                     undoStack.Push((entryIndex, before, labels[partIndex] + "+"));
                     updateUndoItem();
                     tbCaptured.Text = after;
-                    tbCaptured.BackColor = Color.DarkGreen;
+                    tbCaptured.BackColor = changedBg;
                 };
                 buttonPanel.Controls.Add(btn);
             }
@@ -1475,12 +1503,13 @@ Screenshot automation:
 
         // ── Datei ──
         var menuFile     = new ToolStripMenuItem(L.T("menu.file"))           { ForeColor = fgW };
-        var menuEditSett = new ToolStripMenuItem(L.T("menu.edit_settings"))  { ForeColor = fgW, BackColor = darkBg };
+        var menuEditSett = new ToolStripMenuItem(L.T("menu.edit_settings"))  { ForeColor = fgW, BackColor = darkBg, ShortcutKeys = Keys.Control | Keys.Oemcomma, ShortcutKeyDisplayString = L.T("settings.shortcut_display") };
+        var menuAddProject = new ToolStripMenuItem(L.T("toolbar.add_project")) { ForeColor = fgW, BackColor = darkBg };
         var menuLoadSett = new ToolStripMenuItem(L.T("menu.load_settings"))  { ForeColor = fgW, BackColor = darkBg };
         var menuLoadVer  = new ToolStripMenuItem(L.T("menu.load_version"))   { ForeColor = fgW, BackColor = darkBg };
         var menuExit     = new ToolStripMenuItem(L.T("menu.exit"))           { ForeColor = fgW, BackColor = darkBg };
         menuFile.DropDownItems.AddRange(new ToolStripItem[] {
-            menuLoadSett, menuLoadVer, new ToolStripSeparator(), menuExit });
+            menuLoadSett, menuLoadVer, menuAddProject, new ToolStripSeparator(), menuEditSett, new ToolStripSeparator(), menuExit });
 
         // ── Bearbeiten ──
         var menuEdit   = new ToolStripMenuItem(L.T("menu.edit"))             { ForeColor = fgW };
@@ -1488,7 +1517,7 @@ Screenshot automation:
                              ShortcutKeys = Keys.Control | Keys.Z, Enabled = false };
         menuSync       = new ToolStripMenuItem(L.T("toolbar.sync_versions")) { ForeColor = fgW, BackColor = darkBg,
                              Enabled = uiEntries.Count(u => u.SelectionPanel.Visible) > 1 };
-        menuEdit.DropDownItems.AddRange(new ToolStripItem[] { menuUndo, new ToolStripSeparator(), menuSync, new ToolStripSeparator(), menuEditSett });
+        menuEdit.DropDownItems.AddRange(new ToolStripItem[] { menuUndo, new ToolStripSeparator(), menuSync });
 
         // ── Ansicht ──
         var menuView       = new ToolStripMenuItem(L.T("menu.view"))         { ForeColor = fgW };
@@ -1525,7 +1554,16 @@ Screenshot automation:
         };
 
         // ── Datei handlers ──
-        menuEditSett.Click += (s, e) => ShowSettingsDialog(form, settings, jsonPath);
+        menuEditSett.Click += (s, e) => {
+            int index = selectedIndex >= 0 && selectedIndex < uiEntries.Count
+                ? settings.Paths.IndexOf(FindMatchingEntry(settings, uiEntries[selectedIndex].FilePath, jsonPath))
+                : -1;
+            ShowSettingsDialog(form, settings, jsonPath, Math.Max(0, index));
+        };
+        menuFile.DropDownOpening += (s, e) => {
+            menuAddProject.Visible = selectedIndex >= 0 && selectedIndex < uiEntries.Count && uiEntries[selectedIndex].IsUnsaved;
+        };
+        menuAddProject.Click += (s, e) => { ctxTargetIndex = selectedIndex; AddProjectToSettings(); };
 
         void LoadSettingsFile(string path) {
             path = NormalizeHistoryPath(path);
@@ -1558,6 +1596,14 @@ Screenshot automation:
                 if (ofd.ShowDialog(form) == DialogResult.OK) LoadSettingsFile(ofd.FileName);
             };
             menuLoadSett.DropDownItems.Add(browse);
+            if (selectedIndex >= 0 && selectedIndex < uiEntries.Count && uiEntries[selectedIndex].IsUnsaved) {
+                string versionPath = uiEntries[selectedIndex].FilePath;
+                string localPath = Path.Combine(Path.GetDirectoryName(versionPath), "verbump-settings.json");
+                var local = new ToolStripMenuItem(L.T("settings.local_create_next_to", localPath)) {
+                    ForeColor = colFg, BackColor = darkBg, ToolTipText = versionPath };
+                local.Click += (s, e) => { ctxTargetIndex = selectedIndex; OpenLocalSettings(); };
+                menuLoadSett.DropDownItems.Add(local);
+            }
 
             string defaultSettingsPath = Path.Combine(appDataDir, "VerBump-settings.json");
             if (OverrideSettingsPath != null && File.Exists(defaultSettingsPath)) {
@@ -1700,7 +1746,7 @@ Screenshot automation:
                 string synced = ui.Scheme.SyncFrom(maxVer, ui.VersionBox.Text.Trim());
                 if (ui.VersionBox.Text.Trim() == synced) continue;
                 ui.VersionBox.Text      = synced;
-                ui.VersionBox.BackColor = Color.DarkGreen;
+                ui.VersionBox.BackColor = changedBg;
             }
         };
 
@@ -1832,9 +1878,13 @@ Screenshot automation:
                 if (part != -1) {
                     var ui = uiEntries[selectedIndex];
                     var labels = ui.Scheme.GetButtonLabels();
+                    if (ui.Scheme is FormatScheme fs && fs.MissingList is string missing) {
+                        MessageBox.Show(L.T("settings.missing_list", missing, "{#" + missing + "}"), "VerBump");
+                        e.Handled = true; e.SuppressKeyPress = true; return;
+                    }
                     if (part < labels.Count && labels[part] != null) {
                         ui.VersionBox.Text = ui.Scheme.Bump(ui.VersionBox.Text, part);
-                        ui.VersionBox.BackColor = Color.DarkGreen;
+                        ui.VersionBox.BackColor = changedBg;
                         e.Handled = true;
                     } else {
                         setStatus(L.T("error.bump_unavailable", part + 1, SchemeFactory.FormatFor(settings.Paths[selectedIndex])), true);
@@ -2203,13 +2253,16 @@ Screenshot automation:
         new Label { Parent = grpGlobal, Text = L.T("settings.lists"), Left = 8, Top = 116, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
         var tbGlobalLists = new TextBox { Parent = grpGlobal, Left = 116, Top = 114, Width = 418, Height = 36, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = DictToListsText(settings.Lists) };
         var btnListsHelp = new Button {
-            Parent = grpGlobal, Text = "?", Left = 538, Top = 122, Width = 26, Height = 23,
-            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(70, 70, 70), ForeColor = fgW, Font = fUI,
+            Parent = grpGlobal, Text = "\u24D8", Left = 538, Top = 117, Width = 30, Height = 30,
+            FlatStyle = FlatStyle.Flat, BackColor = bgMid, ForeColor = Theme.IsDark ? Color.LightSkyBlue : Color.FromArgb(0, 100, 190), Font = new Font("Segoe UI Symbol", 11F),
+            TextAlign = ContentAlignment.MiddleCenter, UseCompatibleTextRendering = true,
         };
+        btnListsHelp.FlatAppearance.BorderSize = 0;
         btnListsHelp.Click += (s, e) =>
             ToggleHelpWindow(L.T("settings.lists"), L.T("settings.lists_help"), tbGlobalLists, dlg, btnListsHelp);
         dlg.FormClosed += (s, e) => { if (_helpWindow != null && !_helpWindow.IsDisposed) _helpWindow.Close(); };
         var tipLists = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 };
+        tipLists.SetToolTip(btnListsHelp, L.T("settings.parameter_help"));
         tipLists.SetToolTip(tbGlobalLists, L.T("settings.lists_tip"));
         new Label { Parent = grpGlobal, Text = L.T("settings.history"), Left = 8, Top = 162, Width = 82, Height = 20,
             TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
@@ -2256,15 +2309,43 @@ Screenshot automation:
         var tipFmt   = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300 };
         var lblFormat = GrpLbl(L.T("settings.format"), 138); var tbFormat = GrpTb(138, 280);
         var btnFormatHelp = new Button {
-            Parent = grp, Text = "?", Left = 382, Top = 138, Width = 26, Height = 23,
-            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(70, 70, 70), ForeColor = fgW, Font = fUI,
+            Parent = grp, Text = "\u24D8", Left = 382, Top = 134, Width = 30, Height = 30,
+            FlatStyle = FlatStyle.Flat, BackColor = bgMid, ForeColor = Theme.IsDark ? Color.LightSkyBlue : Color.FromArgb(0, 100, 190), Font = new Font("Segoe UI Symbol", 11F),
+            TextAlign = ContentAlignment.MiddleCenter, UseCompatibleTextRendering = true,
         };
+        btnFormatHelp.FlatAppearance.BorderSize = 0;
         var lblPreview = new Label {
             Parent = grp, Left = 96, Top = 163, Width = 380, Height = 17,
             Font = new Font("Segoe UI", 8F, FontStyle.Italic),
             ForeColor = Color.FromArgb(100, 170, 100),
         };
-        tipFmt.SetToolTip(tbFormat, L.T("settings.format_tip"));
+        tipFmt.SetToolTip(tbFormat, L.T("settings.format_insert_shortcut") + "\r\n\r\n" + L.T("settings.format_tip"));
+        using var formatMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new ThemedColorTable()) };
+        tbFormat.KeyDown += (s, e) => {
+            if (e.KeyData != (Keys.Control | Keys.Space)) return;
+            e.SuppressKeyPress = true;
+            foreach (ToolStripItem item in formatMenu.Items.Cast<ToolStripItem>().ToArray()) item.Dispose();
+
+            void AddToken(string token) {
+                var item = new ToolStripMenuItem(token) { ForeColor = fgW, BackColor = bgMid };
+                item.Click += (sender, args) => {
+                    tbFormat.SelectedText = token;
+                    tbFormat.Focus();
+                };
+                formatMenu.Items.Add(item);
+            }
+
+            foreach (string token in new[] { "[sem]", "{#major}", "{#minor}", "{#patch}", "{#build}",
+                "{YYYY}", "{YYY}", "{YY}", "{Y}", "{MM}", "{DD}", "{YYYYMM}", "{YYYYMMDD}", "{alpha|beta}", "[*8]" })
+                AddToken(token);
+            if (globalLists.Count > 0) {
+                formatMenu.Items.Add(new ToolStripSeparator());
+                foreach (string name in globalLists.Keys.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+                    AddToken("{" + name + "}");
+            }
+            formatMenu.Show(tbFormat, new Point(tbFormat.GetPositionFromCharIndex(tbFormat.SelectionStart).X, tbFormat.Height));
+        };
+        tipFmt.SetToolTip(btnFormatHelp, L.T("settings.parameter_help"));
 
         // ── Per-project ignore ─────────────────────────────────────────────────
         new Label {
@@ -2338,7 +2419,7 @@ Screenshot automation:
         }
 
         void ValidatePath() {
-            string clean = tbPath.Text.Trim().TrimEnd('\\', '/');
+            string clean = ResolveProjectPath(tbPath.Text, jsonPath);
             if (string.IsNullOrWhiteSpace(clean)) { lblStatus.Text = ""; return; }
             if (!Directory.Exists(clean)) {
                 lblStatus.ForeColor = Color.Salmon;
@@ -2417,7 +2498,13 @@ Screenshot automation:
             string fmt = tbFormat.Text.Trim();
             if (string.IsNullOrEmpty(fmt)) { lblPreview.Text = ""; return; }
             try {
-                string preview = new FormatScheme(fmt, globalLists).Refresh("");
+                var scheme = new FormatScheme(fmt, globalLists);
+                if (scheme.MissingList is string missing) {
+                    lblPreview.Text = L.T("settings.missing_list", missing, "{#" + missing + "}");
+                    lblPreview.ForeColor = Color.FromArgb(200, 80, 80);
+                    return;
+                }
+                string preview = scheme.Refresh("");
                 lblPreview.Text      = "→ " + preview;
                 lblPreview.ForeColor = Color.FromArgb(100, 170, 100);
             } catch {
@@ -2482,11 +2569,11 @@ Screenshot automation:
             Flush();
             var problems = entries
                 .Where(en => {
-                    string c = en.Path.Trim().TrimEnd('\\', '/');
+                    string c = ResolveProjectPath(en.Path, jsonPath);
                     return !Directory.Exists(c) || !File.Exists(Path.Combine(c, "VERSION"));
                 })
                 .Select(en => {
-                    string c = en.Path.Trim().TrimEnd('\\', '/');
+                    string c = ResolveProjectPath(en.Path, jsonPath);
                     string reason = !Directory.Exists(c) ? L.T("settings.reason_no_dir") : L.T("settings.reason_no_version");
                     return $"  • {DisplayName(en)}: {reason}";
                 })
@@ -2877,8 +2964,8 @@ Screenshot automation:
     // ── Persistent help window (non-modal, stays open while user types) ────────
     static Form   _helpWindow = null;
     static Button _helpButton = null;
-    static readonly Color _helpBtnOff = Color.FromArgb(70, 70, 70);
-    static readonly Color _helpBtnOn  = Color.FromArgb(0, 100, 180);
+    static Color _helpBtnOff => Theme.BgMid;
+    static Color _helpBtnOn => Theme.IsDark ? Color.FromArgb(60, 70, 80) : Color.FromArgb(205, 220, 235);
 
     static void ToggleHelpWindow(string title, string content, Control anchor, Form owner, Button caller) {
         if (_helpWindow != null && !_helpWindow.IsDisposed) {
@@ -3129,9 +3216,11 @@ Screenshot automation:
                 CreateNoWindow          = true,
             };
             using var p = System.Diagnostics.Process.Start(psi);
-            string output = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(timeoutMs)) { p.Kill(); return null; }
-            return p.ExitCode == 0 ? output : null;
+            var output = p.StandardOutput.ReadToEndAsync();
+            var errors = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(timeoutMs)) { p.Kill(entireProcessTree: true); return null; }
+            Task.WaitAll(output, errors);
+            return p.ExitCode == 0 ? output.Result : null;
         } catch { return null; }
     }
 

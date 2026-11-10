@@ -19,7 +19,7 @@ $Root    = $PSScriptRoot
 $SrcDir  = Join-Path $Root "src"
 $Version = (Get-Content (Join-Path $SrcDir "VERSION") -Raw).Trim()
 $Iscc    = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-$OutDir  = "C:\devt\VerBump\installer"
+$OutDir  = Join-Path $Root "installer"
 
 Write-Host ""
 Write-Host "=== VerBump Release v$Version ===" -ForegroundColor Cyan
@@ -45,7 +45,7 @@ if (-not (Test-Path $Installer)) { throw "Installer nicht gefunden: $Installer" 
 Write-Host "      OK  →  $Installer" -ForegroundColor Green
 
 # ── 2.5 Staleness-Check via VerBump selbst ────────────────────────────────────
-$PublishExe = "$SrcDir\bin\Release\net8.0-windows\win-x64\publish\VerBump.exe"
+$PublishExe = "$SrcDir\bin\Release\net10.0-windows\win-x64\publish\VerBump.exe"
 if (Test-Path $PublishExe) {
     Write-Host "[2.5] VERSION-Check (VerBump --check)..." -ForegroundColor Yellow
     & $PublishExe $SrcDir --check | Out-Null
@@ -104,7 +104,7 @@ Write-Host "[5/5] GitHub Release v$Version..." -ForegroundColor Yellow
 $VersionNotes = Join-Path $Root "release-notes-v$Version.md"
 
 # release-notes-next.md → release-notes-v{VERSION}.md  (vNEXT ersetzen)
-if (Test-Path $NextNotes) {
+if ((Test-Path $NextNotes) -and -not (Test-Path $VersionNotes)) {
     (Get-Content $NextNotes -Raw) -replace 'vNEXT', "v$Version" | Set-Content $VersionNotes -NoNewline
     Remove-Item $NextNotes
     Write-Host "      release-notes-next.md → release-notes-v$Version.md" -ForegroundColor DarkGray

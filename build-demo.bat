@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set PROJ=src\VerBump.DemoRunner\VerBump.DemoRunner.csproj
-set OUT=src\VerBump.DemoRunner\bin\Release\net8.0-windows
+set OUT=src\VerBump.DemoRunner\bin\Release\net10.0-windows
 
 dotnet build "%PROJ%" -c Release
 

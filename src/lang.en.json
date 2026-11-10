@@ -1,4 +1,10 @@
 {
+  "settings.local_config": "Create or edit local project settings...",
+  "settings.shortcut_display": "Ctrl+,",
+  "settings.parameter_help": "Help and examples for this setting",
+  "settings.format_insert_shortcut": "Ctrl+Space: Insert a format token",
+  "settings.local_create_next_to": "Create or open local settings: {0}",
+  "settings.missing_list": "List '{0}' is not defined. For a counter use {1}",
   "btn.save":               "✓ Save",
   "btn.save_tip":           "Save: Enter / Ctrl+Enter",
   "btn.cancel_tip":         "Discard: Escape",

@@ -1,0 +1,18 @@
+{
+  "ignoreDirs": [],
+  "ignoreFiles": [],
+  "paths": [
+    {
+      "path": ".",
+      "name": "",
+      "icon": "",
+      "scheme": "semver",
+      "format": "{#major}",
+      "resetOnBump": true,
+      "backup": false,
+      "ignoreDirs": [],
+      "ignoreFiles": []
+    }
+  ],
+  "lists": {}
+}

@@ -1,4 +1,10 @@
 {
+  "settings.local_config": "Lokale Projektkonfiguration erstellen oder bearbeiten...",
+  "settings.shortcut_display": "Strg+,",
+  "settings.parameter_help": "Hilfe und Beispiele zu diesem Parameter",
+  "settings.format_insert_shortcut": "Strg+Leertaste: Formatbaustein einfügen",
+  "settings.local_create_next_to": "Lokale Einstellungen erstellen oder öffnen: {0}",
+  "settings.missing_list": "Liste '{0}' ist nicht definiert. Für einen Zähler: {1}",
   "btn.save":               "✓ Speichern",
   "btn.save_tip":           "Speichern: Enter / Ctrl+Enter",
   "btn.cancel_tip":         "Verwerfen: Escape",

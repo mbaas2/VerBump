@@ -1,6 +1,8 @@
-src/bin/
-src/obj/
+**/bin/
+**/obj/
 **/win-x64/
+/installer/
+/tests/publish-*/
 *.user
 .DS_Store
 Thumbs.db
