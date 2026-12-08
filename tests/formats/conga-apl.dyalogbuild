@@ -1,0 +1,22 @@
+﻿DyalogBuild: 0.1
+ID         : CONGA, Version=3.8
+Description: Conga workspace for Dyalog 
+Defaults   : ⎕IO←⎕ML←1
+TARGET     : Distribution/ws/conga.dws
+
+EXEC  : ⎕EX '#.DRC' '#.Conga'
+
+NS    : v2/DRC/*.dyalog, Target=DRC
+
+NS    : v3/Conga/*.dyalog, Target=Conga
+Class : v3/LIB.dyalog, Target=Conga
+Class : v3/Client.dyalog, Target=Conga
+Class : v3/Connection.dyalog, Target=Conga
+Class : v3/Server.dyalog, Target=Conga
+
+Class : Common/X509Cert.dyalog, Target=DRC
+Class : Common/X509Cert.dyalog, Target=Conga
+EXEC  : #.DRC.DllVer←#.Conga.DllVer←'38'
+
+
+LX    : ⎕←'This is the Conga v3.8 workspace.'

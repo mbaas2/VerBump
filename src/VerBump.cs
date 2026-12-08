@@ -13,6 +13,8 @@ using Microsoft.Win32;
 // ── Settings model ────────────────────────────────────────────────────────────
 
 public class ProjectEntry {
+    [JsonPropertyName("versionSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextVersionSource VersionSource { get; set; }
     [JsonPropertyName("path")]        public string       Path        { get; set; } = "";
     [JsonPropertyName("name")]        public string       Name        { get; set; } = "";
     [JsonPropertyName("icon")]        public string       Icon        { get; set; } = "";
@@ -22,6 +24,41 @@ public class ProjectEntry {
     [JsonPropertyName("backup")]      public bool         Backup      { get; set; } = false;
     [JsonPropertyName("ignoreDirs")]  public List<string> IgnoreDirs  { get; set; } = [];
     [JsonPropertyName("ignoreFiles")] public List<string> IgnoreFiles { get; set; } = [];
+}
+
+public record TextVersionSource(string FilePath, string Pattern) {
+    public static string ProjectFile(ProjectEntry entry, string directory) =>
+        Path.Combine(directory, entry.VersionSource?.FilePath ?? "VERSION");
+
+    System.Text.RegularExpressions.Group FindVersion(string text) {
+        var regex = new System.Text.RegularExpressions.Regex(Pattern,
+            System.Text.RegularExpressions.RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+        var matches = regex.Matches(text);
+        if (matches.Count == 1 && matches[0].Groups["version"] is { Success: true, Length: > 0 } version)
+            return version;
+        throw new InvalidDataException($"{FilePath}: expected one non-empty 'version' group, found {matches.Count} match(es).");
+    }
+
+    public string Read(string path) => FindVersion(File.ReadAllText(path)).Value;
+
+    public void Write(string path, string original, string next, bool backup) {
+        string text;
+        System.Text.Encoding encoding;
+        using (var reader = new StreamReader(path)) {
+            text = reader.ReadToEnd();
+            encoding = reader.CurrentEncoding;
+        }
+        var version = FindVersion(text);
+        if (version.Value != original) throw new IOException($"{path}: the version changed since it was loaded.");
+        if (next.Contains('\r') || next.Contains('\n')) throw new InvalidDataException("A version must fit on one line.");
+        string updated = text[..version.Index] + next + text[(version.Index + version.Length)..];
+        if (FindVersion(updated).Value != next) throw new InvalidDataException("The new version does not match the source pattern.");
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temp, updated, encoding);
+            File.Replace(temp, path, backup ? path + ".bak" : null);
+        } finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
 }
 
 public class Settings {
@@ -881,7 +918,7 @@ Screenshot automation:
         } else {
             foreach (var e in settings.Paths) {
                 string clean = ResolveProjectPath(e.Path, jsonPath);
-                string vf = Path.Combine(clean, "VERSION");
+                string vf = TextVersionSource.ProjectFile(e, clean);
                 if (File.Exists(vf)) {
                     displayEntries.Add(new EntryDisplayInfo(e, Path.GetFullPath(vf), false));
                 }
@@ -990,8 +1027,37 @@ Screenshot automation:
         var mainPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(10), BackColor = bgDark, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         mainPanel.AutoScrollMinSize = new Size(requestedContentWidth + 20, 0);
         var uiEntries = new List<ProjectUI>();
+        CheckBox chkCreateTag = null;
+        if (CheckMode && singleVersionPath != null &&
+            FindGitDir(Path.GetDirectoryName(Path.GetFullPath(singleVersionPath))) != null) {
+            chkCreateTag = new CheckBox {
+                Text      = L.T("tag.checkbox_hook", ""),
+                AutoSize  = true,
+                Visible   = false,
+                Checked   = false,
+                ForeColor = fgW,
+                BackColor = Color.Transparent,
+                Font      = new Font("Segoe UI", 9.5F),
+                Cursor    = Cursors.Hand,
+            };
+            new ToolTip().SetToolTip(chkCreateTag, L.T("tag.checkbox_hook_tip"));
+        }
         Action updateCommitButton = CheckMode
-            ? () => btnOk.Enabled = uiEntries.Any(u => u.VersionBox.Text.Trim() != u.OriginalVersion)
+            ? () => {
+                bool changed = uiEntries.Any(u => u.VersionBox.Text.Trim() != u.OriginalVersion);
+                btnOk.Enabled = changed;
+                if (chkCreateTag != null) {
+                    string newVer = uiEntries.Count > 0 ? uiEntries[0].VersionBox.Text.Trim() : "";
+                    bool showTag = changed && newVer.Length > 0;
+                    chkCreateTag.Visible = showTag;
+                    if (showTag) {
+                        string tagName = newVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? newVer : "v" + newVer;
+                        chkCreateTag.Text = L.T("tag.checkbox_hook", tagName);
+                    } else {
+                        chkCreateTag.Checked = false;
+                    }
+                }
+            }
             : () => { };
         int selectedIndex = 0;
         Action updateSelection = null;
@@ -1269,12 +1335,18 @@ Screenshot automation:
             string vFile = item.FilePath;
             bool isUnsaved = item.IsUnsaved;
 
-            string currentV = File.ReadAllText(vFile).Trim();
+            string currentV;
+            try { currentV = entry.VersionSource?.Read(vFile) ?? File.ReadAllText(vFile).Trim(); }
+            catch (Exception ex) {
+                MessageBox.Show(L.T("error.read_version_file", ex.Message), "VerBump");
+                continue;
+            }
             string projectName = !string.IsNullOrWhiteSpace(entry.Name)
                 ? entry.Name
                 : Path.GetFileName(Path.GetDirectoryName(vFile)) ?? L.T("project.unnamed");
             IVersionScheme scheme = SchemeFactory.Create(entry, settings.Lists);
 
+            string sourceVersion = currentV;
             if (scheme.HasDateTokens)
                 currentV = scheme.Refresh(currentV);
 
@@ -1418,7 +1490,7 @@ Screenshot automation:
                 StatusStrip = strip,
                 VersionBox = tb,
                 FilePath = vFile,
-                OriginalVersion = currentV,
+                OriginalVersion = entry.VersionSource != null ? sourceVersion : currentV,
                 Scheme = scheme,
                 Backup = entry.Backup,
                 Entry = entry,
@@ -1462,6 +1534,7 @@ Screenshot automation:
 
 
         var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 65, BackColor = bgMid };
+        if (chkCreateTag != null) bottomPanel.Controls.Add(chkCreateTag);
         bottomPanel.Controls.Add(btnOk);
         bottomPanel.Controls.Add(btnCan);
         Button btnBypass = null;
@@ -1486,6 +1559,12 @@ Screenshot automation:
             btnCan.Left = btnOk.Left - 10 - btnCan.Width;
             if (btnBypass != null)
                 btnBypass.Left = btnCan.Left - 10 - btnBypass.Width;
+            if (chkCreateTag != null) {
+                chkCreateTag.Left = 16;
+                chkCreateTag.Top  = (bottomPanel.ClientSize.Height - chkCreateTag.Height) / 2;
+                int rightLimit    = (btnBypass ?? btnCan).Left - 12;
+                chkCreateTag.MaximumSize = new Size(Math.Max(120, rightLimit - chkCreateTag.Left), 0);
+            }
         };
         bool showOrange = true, showGreen = true;
         Action applyFilter = null;
@@ -2024,8 +2103,12 @@ Screenshot automation:
             foreach (var ui in uiEntries) {
                 if (ui.VersionBox.Text != ui.OriginalVersion) {
                     try {
-                        if (ui.Backup) File.Copy(ui.FilePath, ui.FilePath + ".bak", true);
-                        File.WriteAllText(ui.FilePath, ui.VersionBox.Text);
+                        if (ui.Entry.VersionSource is { } source) {
+                            source.Write(ui.FilePath, ui.OriginalVersion, ui.VersionBox.Text, ui.Backup);
+                        } else {
+                            if (ui.Backup) File.Copy(ui.FilePath, ui.FilePath + ".bak", true);
+                            File.WriteAllText(ui.FilePath, ui.VersionBox.Text);
+                        }
                     } catch (Exception ex) { MessageBox.Show(L.T("error.save", ex.Message)); }
                 }
             }
@@ -2044,20 +2127,12 @@ Screenshot automation:
                 if (bumped) {
                     // Stage VERSION so the bump lands in the same commit ("Bump & Commit")
                     TryRunGit(projectDir, $"add \"{vf}\"");
-                    // Option C: offer to auto-tag HEAD after the commit via post-commit hook
-                    string newVer = "";
-                    try { newVer = File.ReadAllText(vf).Trim(); } catch { }
-                    if (newVer.Length > 0) {
-                        string tagName = newVer.StartsWith("v", StringComparison.OrdinalIgnoreCase)
-                            ? newVer : "v" + newVer;
-                        var ask = MessageBox.Show(
-                            L.T("tag.prompt_hook", tagName),
-                            "VerBump",
-                            MessageBoxButtons.YesNo,
-                            MessageBoxIcon.Question,
-                            MessageBoxDefaultButton.Button2);
-                        if (ask == DialogResult.Yes) {
-                            if (!HasGitPostHook(projectDir)) InstallGitPostHook(projectDir);
+                    // Auto-tag HEAD after the commit via post-commit hook when requested
+                    if (chkCreateTag?.Checked == true) {
+                        string newVer = "";
+                        try { newVer = File.ReadAllText(vf).Trim(); } catch { }
+                        if (newVer.Length > 0) {
+                            InstallGitPostHook(projectDir);
                             string gitDir = FindGitDir(projectDir) ?? Path.Combine(projectDir, ".git");
                             try { File.WriteAllText(Path.Combine(gitDir, "VERBUMP_PENDING_TAG"), newVer); }
                             catch { }
@@ -2180,7 +2255,7 @@ Screenshot automation:
 
         var entries = settings.Paths.Select(e => new ProjectEntry {
             Path = e.Path, Name = e.Name, Icon = e.Icon, Scheme = e.Scheme,
-            Format = e.Format, ResetOnBump = e.ResetOnBump, Backup = e.Backup,
+            Format = e.Format, ResetOnBump = e.ResetOnBump, Backup = e.Backup, VersionSource = e.VersionSource,
             IgnoreDirs  = new List<string>(e.IgnoreDirs  ?? []),
             IgnoreFiles = new List<string>(e.IgnoreFiles ?? []),
         }).ToList();
@@ -2308,6 +2383,8 @@ Screenshot automation:
         var cbBackup = new CheckBox { Parent = grp, Text = L.T("settings.backup"), Left = 430, Top = 140, Width = 90, Font = fUI, ForeColor = fgW };
         var tipFmt   = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300 };
         var lblFormat = GrpLbl(L.T("settings.format"), 138); var tbFormat = GrpTb(138, 280);
+        var btnSource = new Button { Parent = grp, Left = 510, Top = 136, Width = 74, Height = 26,
+            Text = L.T("settings.source"), FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW };
         var btnFormatHelp = new Button {
             Parent = grp, Text = "\u24D8", Left = 382, Top = 134, Width = 30, Height = 30,
             FlatStyle = FlatStyle.Flat, BackColor = bgMid, ForeColor = Theme.IsDark ? Color.LightSkyBlue : Color.FromArgb(0, 100, 190), Font = new Font("Segoe UI Symbol", 11F),
@@ -2425,7 +2502,7 @@ Screenshot automation:
                 lblStatus.ForeColor = Color.Salmon;
                 lblStatus.Text = L.T("status.dir_not_found"); return;
             }
-            if (!File.Exists(Path.Combine(clean, "VERSION"))) {
+            if (!File.Exists(TextVersionSource.ProjectFile(entries[current], clean))) {
                 lblStatus.ForeColor = Color.FromArgb(255, 180, 0);
                 lblStatus.Text = L.T("status.no_version_file"); return;
             }
@@ -2447,7 +2524,7 @@ Screenshot automation:
             tbIgnoreFiles.Text = ListToText(e.IgnoreFiles);
             string dir = e.Path.Trim('"');
             bool hasGit = Directory.Exists(Path.Combine(dir, ".git"));
-            btnHook.Enabled = hasGit;
+            btnHook.Enabled = hasGit && e.VersionSource == null;
             btnHook.Text    = hasGit && HasGitHook(dir) ? L.T("hook.remove") : L.T("hook.install");
             ValidatePath();
             loading = false;
@@ -2521,6 +2598,28 @@ Screenshot automation:
                 else                  { InstallGitHook(dir); btnHook.Text = L.T("hook.remove"); }
             } catch (Exception ex) { MessageBox.Show(ex.Message, "VerBump"); }
         };
+        btnSource.Click += (s, e) => {
+            if (current < 0 || current >= entries.Count) return;
+            Flush();
+            var entry = entries[current];
+            string directory = ResolveProjectPath(entry.Path, jsonPath);
+            using var picker = new OpenFileDialog { Title = L.T("settings.source"), InitialDirectory = directory,
+                FileName = entry.VersionSource?.FilePath ?? "" };
+            if (picker.ShowDialog(dlg) != DialogResult.OK) return;
+            try {
+                var source = EditVersionSource(dlg, directory, picker.FileName, entry.VersionSource);
+                if (source == null) return;
+                entry.VersionSource = source;
+                string version = source.Read(picker.FileName);
+                if (!new FormatScheme(tbFormat.Text, globalLists).Matches(version) &&
+                    System.Text.RegularExpressions.Regex.IsMatch(version, @"^[0-9]+(?:\.[0-9]+){0,2}$")) {
+                    string[] names = ["{#major}", "{#minor}", "{#patch}"];
+                    tbFormat.Text = "[" + string.Join(".", names.Take(version.Split('.').Length)) + "]";
+                }
+                btnHook.Enabled = false;
+                ValidatePath();
+            } catch (Exception ex) { MessageBox.Show(dlg, L.T("error.read_version_file", ex.Message)); }
+        };
         cbBackup.CheckedChanged += (s, e) => { if (!loading) Flush(); };
 
         btnBrowsePath.Click += (s, e) => {
@@ -2570,7 +2669,7 @@ Screenshot automation:
             var problems = entries
                 .Where(en => {
                     string c = ResolveProjectPath(en.Path, jsonPath);
-                    return !Directory.Exists(c) || !File.Exists(Path.Combine(c, "VERSION"));
+                    return !Directory.Exists(c) || !File.Exists(TextVersionSource.ProjectFile(en, c));
                 })
                 .Select(en => {
                     string c = ResolveProjectPath(en.Path, jsonPath);
@@ -2647,6 +2746,65 @@ Screenshot automation:
         }
     }
 
+    static TextVersionSource EditVersionSource(Form owner, string directory, string path, TextVersionSource existing) {
+        string text = File.ReadAllText(path);
+        using var dialog = new Form { Text = L.T("settings.source"), StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(680, 440), FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false, MaximizeBox = false };
+        var contents = new TextBox { Parent = dialog, Left = 12, Top = 12, Width = 656, Height = 290,
+            Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false,
+            Font = new Font("Consolas", 10F), Text = text };
+        var suggest = new Button { Parent = dialog, Left = 12, Top = 310, Width = 248, Height = 28,
+            Text = L.T("settings.source_from_selection") };
+        var pattern = new TextBox { Parent = dialog, Left = 12, Top = 346, Width = 656, Height = 24,
+            Text = existing?.FilePath == Path.GetRelativePath(directory, path) ? existing.Pattern : "" };
+        var preview = new Label { Parent = dialog, Left = 12, Top = 380, Width = 440, Height = 44, AutoEllipsis = true };
+        var ok = new Button { Parent = dialog, Left = 470, Top = 390, Width = 94, Height = 30,
+            Text = L.T("btn.ok"), DialogResult = DialogResult.OK };
+        var cancel = new Button { Parent = dialog, Left = 574, Top = 390, Width = 94, Height = 30,
+            Text = L.T("btn.cancel"), DialogResult = DialogResult.Cancel };
+        dialog.CancelButton = cancel;
+        dialog.AcceptButton = ok;
+
+        TextVersionSource rule = null;
+        void ValidateRule() {
+            rule = null;
+            try {
+                var proposed = new TextVersionSource(Path.GetRelativePath(directory, path), pattern.Text);
+                preview.Text = L.T("settings.source_preview", proposed.Read(path));
+                rule = proposed;
+            } catch (Exception ex) { preview.Text = ex.Message; }
+            ok.Enabled = rule != null;
+        }
+
+        void SuggestPattern() {
+            int start = contents.SelectionStart;
+            int end = start + contents.SelectionLength;
+            if (end == start || contents.SelectedText.IndexOfAny(['\r', '\n']) >= 0) return;
+            string displayed = contents.Text;
+            int lineStart = start == 0 ? 0 : displayed.LastIndexOf('\n', start - 1) + 1;
+            int lineEnd = displayed.IndexOf('\n', end);
+            if (lineEnd < 0) lineEnd = displayed.Length;
+            string prefix = System.Text.RegularExpressions.Regex.Escape(displayed[lineStart..start]);
+            string suffix = System.Text.RegularExpressions.Regex.Escape(displayed[end..lineEnd].TrimEnd('\r'));
+            pattern.Text = "^" + prefix + @"(?<version>[^\r\n]+?)" + suffix + @"\r?$";
+        }
+
+        pattern.TextChanged += (s, e) => ValidateRule();
+        suggest.Click += (s, e) => SuggestPattern();
+        if (pattern.TextLength == 0) {
+            var guess = System.Text.RegularExpressions.Regex.Match(contents.Text,
+                @"(?i)\bversion\b\s*[=:]\s*['""]?(?<version>[0-9]+(?:\.[0-9]+)+(?:[-+][\w.\-]+)?)");
+            if (guess.Groups["version"] is { Success: true } value) {
+                contents.Select(value.Index, value.Length);
+                SuggestPattern();
+            }
+        }
+        ValidateRule();
+        dialog.Shown += (s, e) => { contents.Focus(); contents.ScrollToCaret(); };
+        return dialog.ShowDialog(owner) == DialogResult.OK ? rule : null;
+    }
+
     const string HookMarker = "# --- VerBump pre-commit ---";
 
     static string GitHookPath(string projectDir) =>
@@ -2707,29 +2865,45 @@ Screenshot automation:
 
     const string PostHookMarker = "# --- VerBump post-commit ---";
 
-    static string GitPostHookPath(string projectDir) =>
-        Path.Combine(projectDir, ".git", "hooks", "post-commit");
+    static string GitPostHookPath(string projectDir) {
+        string gitDir = FindGitDir(projectDir) ?? Path.Combine(projectDir, ".git");
+        return Path.Combine(gitDir, "hooks", "post-commit");
+    }
 
     static bool HasGitPostHook(string projectDir) {
         string hookFile = GitPostHookPath(projectDir);
         return File.Exists(hookFile) && File.ReadAllText(hookFile).Contains(PostHookMarker);
     }
 
+    static string BuildGitPostHookBlock() =>
+        $"\n{PostHookMarker}\n" +
+        "TAG_FILE=\"$(git rev-parse --git-dir)/VERBUMP_PENDING_TAG\"\n" +
+        "if [ -f \"$TAG_FILE\" ]; then\n" +
+        "  ver=$(cat \"$TAG_FILE\")\n" +
+        "  rm \"$TAG_FILE\"\n" +
+        "  case \"$ver\" in v*|V*) tag=\"$ver\" ;; *) tag=\"v$ver\" ;; esac\n" +
+        "  git tag -a \"$tag\" -m \"$tag\" 2>/dev/null && echo \"VerBump: Tagged as $tag\" || true\n" +
+        "fi\n" +
+        $"{PostHookMarker}\n";
+
     static void InstallGitPostHook(string projectDir) {
-        string hooksDir = Path.Combine(projectDir, ".git", "hooks");
-        if (!Directory.Exists(hooksDir)) return;
         string hookFile = GitPostHookPath(projectDir);
-        string block = $"\n{PostHookMarker}\n" +
-                       "TAG_FILE=\"$(git rev-parse --git-dir)/VERBUMP_PENDING_TAG\"\n" +
-                       "if [ -f \"$TAG_FILE\" ]; then\n" +
-                       "  ver=$(cat \"$TAG_FILE\")\n" +
-                       "  rm \"$TAG_FILE\"\n" +
-                       "  git tag \"v$ver\" 2>/dev/null && echo \"VerBump: Tagged as v$ver\" || true\n" +
-                       "fi\n" +
-                       $"{PostHookMarker}\n";
+        string hooksDir = Path.GetDirectoryName(hookFile);
+        if (!Directory.Exists(hooksDir)) return;
+        string block = BuildGitPostHookBlock();
         if (File.Exists(hookFile)) {
-            if (!File.ReadAllText(hookFile).Contains(PostHookMarker))
+            string content = File.ReadAllText(hookFile).Replace("\r\n", "\n");
+            if (content.Contains(block.Trim())) return; // already up to date
+            if (content.Contains(PostHookMarker)) {
+                // Upgrade existing VerBump block in-place (e.g. lightweight -> annotated tag)
+                RemoveGitPostHook(projectDir);
+                if (File.Exists(hookFile))
+                    File.AppendAllText(hookFile, block);
+                else
+                    File.WriteAllText(hookFile, "#!/bin/sh" + block);
+            } else {
                 File.AppendAllText(hookFile, block);
+            }
         } else {
             File.WriteAllText(hookFile, "#!/bin/sh" + block);
             // Make executable on Unix-like systems (no-op on Windows but harmless)
@@ -2880,7 +3054,7 @@ Screenshot automation:
                     if (string.Equals(resolved.TrimEnd('\\', '/'), targetDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
                         return true;
 
-                    string pv = Path.GetFullPath(Path.Combine(resolved, "VERSION"));
+                    string pv = Path.GetFullPath(TextVersionSource.ProjectFile(p, resolved));
                     if (string.Equals(pv, vf, StringComparison.OrdinalIgnoreCase))
                         return true;
 
@@ -3246,7 +3420,7 @@ Screenshot automation:
             MessageBox.Show(L.T("tag.exists", tag), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (TryRunGit(projectDir, $"tag \"{tag}\"") == null) {
+        if (TryRunGit(projectDir, $"tag -a \"{tag}\" -m \"{tag}\"") == null) {
             MessageBox.Show(L.T("tag.error_create"), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
