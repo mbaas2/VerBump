@@ -1,0 +1,4 @@
+LIBRARY VerBumpShellExt
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE

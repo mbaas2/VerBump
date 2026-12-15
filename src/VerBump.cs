@@ -15,6 +15,8 @@ using Microsoft.Win32;
 public class ProjectEntry {
     [JsonPropertyName("versionSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextVersionSource VersionSource { get; set; }
+    [JsonPropertyName("syncTargets"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<TextVersionSource> SyncTargets { get; set; }
     [JsonPropertyName("path")]        public string       Path        { get; set; } = "";
     [JsonPropertyName("name")]        public string       Name        { get; set; } = "";
     [JsonPropertyName("icon")]        public string       Icon        { get; set; } = "";
@@ -59,6 +61,41 @@ public record TextVersionSource(string FilePath, string Pattern) {
             File.Replace(temp, path, backup ? path + ".bak" : null);
         } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
+
+    public static List<string> FindSyncDrift(ProjectEntry entry, string projectDir, string primaryVersion) {
+        var drift = new List<string>();
+        if (entry?.SyncTargets == null || entry.SyncTargets.Count == 0 || string.IsNullOrEmpty(projectDir))
+            return drift;
+        foreach (var target in entry.SyncTargets) {
+            string targetPath = Path.Combine(projectDir, target.FilePath);
+            if (!File.Exists(targetPath)) {
+                drift.Add($"{target.FilePath}: file not found");
+                continue;
+            }
+            try {
+                string actual = target.Read(targetPath);
+                if (!string.Equals(actual, primaryVersion, StringComparison.Ordinal))
+                    drift.Add($"{target.FilePath}: {actual} ≠ {primaryVersion}");
+            } catch (Exception ex) {
+                drift.Add($"{target.FilePath}: {ex.Message}");
+            }
+        }
+        return drift;
+    }
+
+    public static List<string> WriteSyncTargets(ProjectEntry entry, string projectDir, string nextVersion, bool backup) {
+        var written = new List<string>();
+        if (entry?.SyncTargets == null || entry.SyncTargets.Count == 0 || string.IsNullOrEmpty(projectDir))
+            return written;
+        foreach (var target in entry.SyncTargets) {
+            string targetPath = Path.Combine(projectDir, target.FilePath);
+            string current = target.Read(targetPath);
+            if (!string.Equals(current, nextVersion, StringComparison.Ordinal))
+                target.Write(targetPath, current, nextVersion, backup);
+            written.Add(Path.GetFullPath(targetPath));
+        }
+        return written;
+    }
 }
 
 public class Settings {
@@ -79,6 +116,7 @@ public class AppConfig {
     [JsonPropertyName("recentVersions")]   public List<string>          RecentVersions   { get; set; } = [];
     [JsonPropertyName("favoriteSettings")] public List<FavoriteEntry>   FavoriteSettings { get; set; } = [];
     [JsonPropertyName("favoriteVersions")] public List<FavoriteEntry>   FavoriteVersions { get; set; } = [];
+    [JsonPropertyName("hookTagRepos")]     public Dictionary<string, bool> HookTagRepos  { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public class VerBumpPolicy {
@@ -586,6 +624,8 @@ public static class VerBump {
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    public enum GitHookState { None, NotApplicable, Missing, Active, Outdated }
+
     public class ProjectUI {
         public Panel       SelectionPanel;
         public Panel       StatusStrip;
@@ -599,6 +639,10 @@ public static class VerBump {
         public string           StaleInfo;      // Tooltip-Text wenn veraltet
         public bool             IsUnsaved;      // true = via Kontextmenü geöffnet, noch nicht in settings.json
         public ContextMenuStrip ListDropdown;   // list picker popup (for screenshot mode)
+        public string           GitRoot;        // null = kein Git-Repo
+        public GitHookState     HookState;      // Git pre-commit/post-commit Hook-Status
+        public HashSet<string>  ExistingTags;   // lokale Git-Tags (case-insensitive)
+        public bool             HasSyncDrift;   // mind. eine SyncTarget-Datei weicht von Primärversion ab
     }
 
     record EntryDisplayInfo(ProjectEntry Entry, string FilePath, bool IsUnsaved);
@@ -671,8 +715,11 @@ class ThemedColorTable : ProfessionalColorTable {
     static string       ScreenshotDir        = null; // --screenshot=<dir>
     static int          ScreenshotEntry      = 0;    // --screenshot-entry=N  (0-based)
     static int          ScreenshotRow        = -1;   // --screenshot-row=N    (show dropdown on row N)
+    static int          ScreenshotContext    = -1;   // --screenshot-context=N (capture row N with context menu)
     static bool         ScreenshotHelp       = false;// --screenshot-help     (open ? window)
     static int          ScreenshotHookStaged = -2;   // --screenshot-hook[=N] (-2=off; -1=mtime-fallback; ≥0=staged count)
+    static int          ScreenshotHookBump   = -1;   // --screenshot-hook-bump[=P] (-1=off; ≥0=bump part P before capture)
+    static string       ScreenshotSourceFile = null; // --screenshot-source=<file> (capture Source... dialog)
 #endif
 
     [STAThread]
@@ -711,12 +758,16 @@ Screenshot automation:
             Console.WriteLine(helpText);
             return;
         }
+        bool openExtensionless = false;
+        string extensionlessTarget = null;
         foreach (var arg in args) {
             if (arg.StartsWith("--bump=", StringComparison.OrdinalIgnoreCase)) {
                 if (int.TryParse(arg[7..], out int b) && b >= 1 && b <= 4)
                     SilentBumpPart = b - 1;
             } else if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase)) {
                 ForceLang = arg[7..].ToLower();
+            } else if (arg.Equals("--open-extensionless", StringComparison.OrdinalIgnoreCase)) {
+                openExtensionless = true;
 #if DEMO
             } else if (arg.StartsWith("--screenshot=", StringComparison.OrdinalIgnoreCase)) {
                 ScreenshotDir = arg[13..].Trim('"');
@@ -724,8 +775,15 @@ Screenshot automation:
                 if (int.TryParse(arg[19..], out int se)) ScreenshotEntry = Math.Max(0, se);
             } else if (arg.StartsWith("--screenshot-row=", StringComparison.OrdinalIgnoreCase)) {
                 if (int.TryParse(arg[17..], out int sr)) ScreenshotRow = Math.Max(0, sr);
+            } else if (arg.StartsWith("--screenshot-context=", StringComparison.OrdinalIgnoreCase)) {
+                if (int.TryParse(arg[21..], out int sc)) ScreenshotContext = Math.Max(0, sc);
+            } else if (arg.StartsWith("--screenshot-source=", StringComparison.OrdinalIgnoreCase)) {
+                ScreenshotSourceFile = arg[20..].Trim('"');
             } else if (arg.Equals("--screenshot-help", StringComparison.OrdinalIgnoreCase)) {
                 ScreenshotHelp = true;
+            } else if (arg.StartsWith("--screenshot-hook-bump", StringComparison.OrdinalIgnoreCase)) {
+                int eq = arg.IndexOf('=');
+                ScreenshotHookBump = eq >= 0 && int.TryParse(arg[(eq + 1)..], out int bp) ? Math.Max(0, bp) : 0;
             } else if (arg.StartsWith("--screenshot-hook", StringComparison.OrdinalIgnoreCase)) {
                 int eq = arg.IndexOf('=');
                 ScreenshotHookStaged = eq >= 0 && int.TryParse(arg[(eq + 1)..], out int sh) ? sh : 1;
@@ -736,6 +794,8 @@ Screenshot automation:
             } else {
                 string p   = arg.Trim('"');
                 string ext = Path.GetExtension(p).ToLowerInvariant();
+                if (openExtensionless && extensionlessTarget == null && File.Exists(p))
+                    extensionlessTarget = p;
                 if ((ext == ".json" || ext == ".json5") && File.Exists(p))
                     OverrideSettingsPath = NormalizeHistoryPath(p);
                 else if (File.Exists(p) && Path.GetFileName(p).Equals("VERSION", StringComparison.OrdinalIgnoreCase))
@@ -745,6 +805,14 @@ Screenshot automation:
                     if (File.Exists(v)) InitialVersionPaths.Add(v);
                 }
             }
+        }
+        if (openExtensionless && !string.IsNullOrEmpty(extensionlessTarget) &&
+            !Path.GetFileName(extensionlessTarget).Equals("VERSION", StringComparison.OrdinalIgnoreCase)) {
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "rundll32.exe", $"shell32.dll,OpenAs_RunDLL {extensionlessTarget}") { UseShellExecute = false });
+            } catch (Exception ex) { Log.Write("Main/openExtensionless", ex); }
+            return;
         }
         SetForegroundWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
         Application.EnableVisualStyles();
@@ -1010,11 +1078,23 @@ Screenshot automation:
             ForeColor = fgDim,
             Padding = new Padding(8, 0, 0, 0),
         };
+        var hookStatusLink = new Label {
+            Text = "",
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Visible = false,
+            TextAlign = ContentAlignment.MiddleRight,
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = fgDim,
+            Padding = new Padding(6, 4, 10, 0),
+            Cursor = Cursors.Hand,
+        };
         var statusPanel = new Panel {
             Dock = DockStyle.Bottom, Height = 24,
             BackColor = bgDark,
         };
         statusPanel.Controls.Add(statusLabel);
+        statusPanel.Controls.Add(hookStatusLink);
 
         var statusTimer = new System.Windows.Forms.Timer { Interval = 3000 };
 
@@ -1028,19 +1108,29 @@ Screenshot automation:
         mainPanel.AutoScrollMinSize = new Size(requestedContentWidth + 20, 0);
         var uiEntries = new List<ProjectUI>();
         CheckBox chkCreateTag = null;
-        if (CheckMode && singleVersionPath != null &&
-            FindGitDir(Path.GetDirectoryName(Path.GetFullPath(singleVersionPath))) != null) {
-            chkCreateTag = new CheckBox {
-                Text      = L.T("tag.checkbox_hook", ""),
-                AutoSize  = true,
-                Visible   = false,
-                Checked   = false,
-                ForeColor = fgW,
-                BackColor = Color.Transparent,
-                Font      = new Font("Segoe UI", 9.5F),
-                Cursor    = Cursors.Hand,
-            };
-            new ToolTip().SetToolTip(chkCreateTag, L.T("tag.checkbox_hook_tip"));
+        string checkGitRoot = null;
+        bool chkTagInitialized = false;
+        if (CheckMode && singleVersionPath != null) {
+            string gDir = FindGitDir(Path.GetDirectoryName(Path.GetFullPath(singleVersionPath)));
+#if DEMO
+            bool forceDemoTag = ScreenshotHookBump >= 0;
+#else
+            bool forceDemoTag = false;
+#endif
+            if (gDir != null || forceDemoTag) {
+                checkGitRoot = gDir != null ? Path.GetDirectoryName(gDir) : Path.GetDirectoryName(Path.GetFullPath(singleVersionPath));
+                chkCreateTag = new CheckBox {
+                    Text      = L.T("tag.checkbox_hook", ""),
+                    AutoSize  = true,
+                    Visible   = false,
+                    Checked   = false,
+                    ForeColor = fgW,
+                    BackColor = Color.Transparent,
+                    Font      = new Font("Segoe UI", 9.5F),
+                    Cursor    = Cursors.Hand,
+                };
+                new ToolTip().SetToolTip(chkCreateTag, L.T("tag.checkbox_hook_tip"));
+            }
         }
         Action updateCommitButton = CheckMode
             ? () => {
@@ -1053,8 +1143,15 @@ Screenshot automation:
                     if (showTag) {
                         string tagName = newVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? newVer : "v" + newVer;
                         chkCreateTag.Text = L.T("tag.checkbox_hook", tagName);
+                        if (!chkTagInitialized) {
+                            chkTagInitialized = true;
+                            string repoKey = NormalizeHistoryPath(checkGitRoot);
+                            chkCreateTag.Checked = appConfig.HookTagRepos != null &&
+                                appConfig.HookTagRepos.TryGetValue(repoKey, out bool remembered) && remembered;
+                        }
                     } else {
                         chkCreateTag.Checked = false;
+                        chkTagInitialized = false;
                     }
                 }
             }
@@ -1122,6 +1219,7 @@ Screenshot automation:
         var ctxTagSep        = new ToolStripSeparator();
         var ctxTag           = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
         var ctxTagPush       = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
+        var ctxPushAllTags   = new ToolStripMenuItem(L.T("menu.push_all_tags")) { ForeColor = Color.FromArgb(72, 199, 142) };
         var ctxAddToSettings = new ToolStripMenuItem(L.T("toolbar.add_project")) { ForeColor = fgW };
         var ctxLocalSettings = new ToolStripMenuItem(L.T("settings.local_config")) { ForeColor = fgW };
         var ctxHook          = new ToolStripMenuItem() { ForeColor = Color.FromArgb(72, 199, 142) };
@@ -1132,6 +1230,7 @@ Screenshot automation:
         rowCtx.Items.Add(ctxTagSep);
         rowCtx.Items.Add(ctxTag);
         rowCtx.Items.Add(ctxTagPush);
+        rowCtx.Items.Add(ctxPushAllTags);
         rowCtx.Items.Add(ctxHook);
         rowCtx.Items.Add(ctxBottomSep);
         rowCtx.Items.Add(ctxAddToSettings);
@@ -1142,8 +1241,11 @@ Screenshot automation:
         ctxAddVersionFav.BackColor = bgMid;
         ctxTag.BackColor           = bgMid;
         ctxTagPush.BackColor       = bgMid;
+        ctxPushAllTags.BackColor   = bgMid;
         ctxHook.BackColor          = bgMid;
         ctxAddToSettings.BackColor = bgMid;
+
+        Action updateHookBadge = null;
 
         rowCtx.Opening += (s, e) => {
             bool ok = ctxTargetIndex >= 0 && ctxTargetIndex < uiEntries.Count;
@@ -1152,7 +1254,8 @@ Screenshot automation:
             ctxAddToSettings.Visible = ok && uiEntries[ctxTargetIndex].IsUnsaved;
             ctxLocalSettings.Visible = ok;
             if (ok) {
-                string fp = uiEntries[ctxTargetIndex].FilePath;
+                var ui = uiEntries[ctxTargetIndex];
+                string fp = ui.FilePath;
                 bool alreadyFav = fp != null && appConfig.FavoriteVersions.Any(
                     f => string.Equals(f.Path, fp, StringComparison.OrdinalIgnoreCase));
                 ctxAddVersionFav.Visible = fp != null;
@@ -1160,26 +1263,40 @@ Screenshot automation:
                 ctxAddVersionFav.Text    = alreadyFav
                     ? L.T("menu.remove_version_fav")
                     : L.T("menu.add_version_fav");
-                // Tag items: only show when project is inside a git repo
-                string tagDir = fp != null ? Path.GetDirectoryName(fp) : null;
-                bool hasGit   = tagDir != null && FindGitDir(tagDir) != null;
-                string ver    = uiEntries[ctxTargetIndex].VersionBox.Text.Trim();
+                // Tag & hook items: only show when project is inside a git repo
+                string tagDir  = fp != null ? Path.GetDirectoryName(fp) : null;
+                string gitDir  = tagDir != null ? FindGitDir(tagDir) : null;
+                bool hasGit    = gitDir != null;
+                bool canHook   = hasGit && ui.Entry.VersionSource == null;
+                string ver     = ui.VersionBox.Text.Trim();
                 string tagName = ver.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? ver : "v" + ver;
-                ctxTagSep.Visible  = hasGit;
-                ctxTag.Visible     = hasGit;
-                ctxTagPush.Visible = hasGit;
-                ctxHook.Visible    = hasGit;
+                ctxTagSep.Visible      = hasGit;
+                ctxTag.Visible         = hasGit;
+                ctxTagPush.Visible     = hasGit;
+                ctxPushAllTags.Visible = hasGit;
+                ctxHook.Visible        = canHook;
                 if (hasGit) {
-                    ctxTag.Text     = L.T("menu.tag_head",      tagName);
-                    ctxTagPush.Text = L.T("menu.tag_head_push", tagName);
-                    string gitRoot  = Path.GetDirectoryName(FindGitDir(tagDir));
-                    ctxHook.Text    = HasGitHook(gitRoot) ? L.T("hook.remove") : L.T("hook.install");
+                    bool tagExists = ui.ExistingTags != null && ui.ExistingTags.Contains(tagName);
+                    ctxTag.Enabled     = !tagExists;
+                    ctxTag.Text        = tagExists ? L.T("menu.tag_exists", tagName) : L.T("menu.tag_head", tagName);
+                    ctxTagPush.Enabled = true;
+                    ctxTagPush.Text    = tagExists ? L.T("menu.tag_push_only", tagName) : L.T("menu.tag_head_push", tagName);
+                    if (canHook) {
+                        string gitRoot = Path.GetDirectoryName(gitDir);
+                        var hookState  = GetGitHookState(gitRoot, false);
+                        ctxHook.Text   = hookState switch {
+                            GitHookState.Active   => L.T("hook.remove"),
+                            GitHookState.Outdated => L.T("hook.update"),
+                            _                     => L.T("hook.install"),
+                        };
+                    }
                 }
             } else {
                 ctxAddVersionFav.Visible = false;
                 ctxTagSep.Visible        = false;
                 ctxTag.Visible           = false;
                 ctxTagPush.Visible       = false;
+                ctxPushAllTags.Visible   = false;
                 ctxHook.Visible          = false;
             }
             ctxBottomSep.Visible = ctxAddToSettings.Visible;
@@ -1200,23 +1317,58 @@ Screenshot automation:
         ctxTag.Click += (s, e) => {
             if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
             var ui = uiEntries[ctxTargetIndex];
-            DoGitTag(Path.GetDirectoryName(ui.FilePath), ui.VersionBox.Text.Trim(), false, form);
+            string ver = ui.VersionBox.Text.Trim();
+            if (DoGitTag(Path.GetDirectoryName(ui.FilePath), ver, false, form)) {
+                string tag = ver.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? ver : "v" + ver;
+                (ui.ExistingTags ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(tag);
+            }
         };
         ctxTagPush.Click += (s, e) => {
             if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
             var ui = uiEntries[ctxTargetIndex];
-            DoGitTag(Path.GetDirectoryName(ui.FilePath), ui.VersionBox.Text.Trim(), true, form);
+            string ver = ui.VersionBox.Text.Trim();
+            if (DoGitTag(Path.GetDirectoryName(ui.FilePath), ver, true, form)) {
+                string tag = ver.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? ver : "v" + ver;
+                (ui.ExistingTags ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(tag);
+            }
+        };
+        ctxPushAllTags.Click += (s, e) => {
+            if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
+            var ui = uiEntries[ctxTargetIndex];
+            string dir = Path.GetDirectoryName(ui.FilePath);
+            if (string.IsNullOrEmpty(dir)) return;
+            setStatus(L.T("tag.pushing_all"), false);
+            Task.Run(() => {
+                bool ok = TryRunGit(dir, "push origin --tags", 30_000) != null;
+                form.BeginInvoke(new Action(() => {
+                    if (ok) {
+                        ShowToast(L.T("tag.pushed_all"), "git push --tags");
+                        updateSelection?.Invoke();
+                    } else {
+                        setStatus(L.T("tag.error_push_all"), true);
+                    }
+                }));
+            });
         };
         ctxHook.Click += (s, e) => {
             if (ctxTargetIndex < 0 || ctxTargetIndex >= uiEntries.Count) return;
-            string fp      = uiEntries[ctxTargetIndex].FilePath;
+            var ui         = uiEntries[ctxTargetIndex];
+            string fp      = ui.FilePath;
             string dir     = fp != null ? Path.GetDirectoryName(fp) : null;
             string gitDir  = dir != null ? FindGitDir(dir) : null;
-            if (gitDir == null) return;
+            if (gitDir == null || ui.Entry.VersionSource != null) return;
             string gitRoot = Path.GetDirectoryName(gitDir);
             try {
-                if (HasGitHook(gitRoot)) { RemoveGitHook(gitRoot);  setStatus(L.T("hook.removed_ok"),   false); }
-                else                     { InstallGitHook(gitRoot); setStatus(L.T("hook.installed_ok"), false); }
+                var state = GetGitHookState(gitRoot, false);
+                if (state == GitHookState.Active) {
+                    RemoveGitHook(gitRoot);
+                    setStatus(L.T("hook.removed_ok"), false);
+                } else {
+                    InstallGitHook(gitRoot);
+                    setStatus(L.T(state == GitHookState.Outdated ? "hook.updated_ok" : "hook.installed_ok"), false);
+                }
+                ui.HookState = GetGitHookState(gitRoot, false);
+                updateHookBadge?.Invoke();
             } catch (Exception ex) { setStatus(ex.Message, true); }
         };
         void OpenLocalSettings() {
@@ -1610,15 +1762,17 @@ Screenshot automation:
         var menuHelp    = new ToolStripMenuItem("?") { ForeColor = fgW };
         var menuWebsite = new ToolStripMenuItem(L.T("menu.website")) { ForeColor = fgW, BackColor = darkBg };
         var menuSponsor = new ToolStripMenuItem(L.T("info.sponsor"))            { ForeColor = Color.FromArgb(255, 120, 150), BackColor = darkBg };
+        var menuCoffee  = new ToolStripMenuItem(L.T("info.coffee"))             { ForeColor = Color.FromArgb(255, 210, 80),  BackColor = darkBg };
         var menuReport  = new ToolStripMenuItem(L.T("info.report"))             { ForeColor = Color.FromArgb(255, 190, 80),  BackColor = darkBg };
         var menuSource  = new ToolStripMenuItem(L.T("info.source"))             { ForeColor = Color.FromArgb(130, 180, 255), BackColor = darkBg };
         var menuAbout   = new ToolStripMenuItem(L.T("menu.about"))              { ForeColor = fgW, BackColor = darkBg };
         menuWebsite.Click += (s, e) => OpenUrl("https://mbaas2.github.io/VerBump/");
         menuSponsor.Click += (s, e) => OpenUrl("https://github.com/sponsors/mbaas2");
+        menuCoffee.Click  += (s, e) => OpenUrl("https://buymeacoffee.com/mbaas");
         menuReport.Click  += (s, e) => OpenUrl("https://github.com/mbaas2/VerBump/issues");
         menuSource.Click  += (s, e) => OpenUrl("https://github.com/mbaas2/VerBump");
         menuHelp.DropDownItems.AddRange(new ToolStripItem[] {
-            menuWebsite, menuSponsor, menuReport, menuSource,
+            menuWebsite, menuSponsor, menuCoffee, menuReport, menuSource,
             new ToolStripSeparator(), menuAbout });
 
         menuStrip.Items.AddRange(new ToolStripItem[] { menuFile, menuEdit, menuView, menuHelp });
@@ -1858,7 +2012,7 @@ Screenshot automation:
                 Text = L.T("hook.banner_hint"), Dock = DockStyle.Top, Height = 20,
                 Font = new Font("Segoe UI", 8.5F),
                 ForeColor = Color.FromArgb(220, 185, 100), BackColor = bannerBg,
-                TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(2, 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(2, 0, 0, 0), UseMnemonic = false,
             };
             // add in reverse (DockStyle.Top stacks last-added at top)
             hookBanner.Controls.Add(lbl2);
@@ -1868,6 +2022,56 @@ Screenshot automation:
 
         form.Controls.Add(menuStrip);
         form.MainMenuStrip = menuStrip;
+
+        updateHookBadge = () => {
+            if (CheckMode || selectedIndex < 0 || selectedIndex >= uiEntries.Count) {
+                hookStatusLink.Visible = false;
+                return;
+            }
+            var ui = uiEntries[selectedIndex];
+            switch (ui.HookState) {
+                case GitHookState.Active:
+                    hookStatusLink.Text      = L.T("hook.badge_active");
+                    hookStatusLink.ForeColor = Color.FromArgb(72, 199, 142);
+                    hookStatusLink.Visible   = true;
+                    toolTip.SetToolTip(hookStatusLink, L.T("hook.badge_active_tip"));
+                    break;
+                case GitHookState.Missing:
+                    hookStatusLink.Text      = L.T("hook.badge_missing");
+                    hookStatusLink.ForeColor = Color.FromArgb(224, 168, 75);
+                    hookStatusLink.Visible   = true;
+                    toolTip.SetToolTip(hookStatusLink, L.T("hook.badge_missing_tip"));
+                    break;
+                case GitHookState.Outdated:
+                    hookStatusLink.Text      = L.T("hook.badge_outdated");
+                    hookStatusLink.ForeColor = Color.FromArgb(255, 152, 56);
+                    hookStatusLink.Visible   = true;
+                    toolTip.SetToolTip(hookStatusLink, L.T("hook.badge_outdated_tip"));
+                    break;
+                default:
+                    hookStatusLink.Visible = false;
+                    toolTip.SetToolTip(hookStatusLink, null);
+                    break;
+            }
+        };
+
+        hookStatusLink.Click += (s, e) => {
+            if (selectedIndex < 0 || selectedIndex >= uiEntries.Count) return;
+            var ui = uiEntries[selectedIndex];
+            if (string.IsNullOrEmpty(ui.GitRoot) || ui.Entry.VersionSource != null) return;
+            try {
+                var state = GetGitHookState(ui.GitRoot, false);
+                if (state == GitHookState.Active) {
+                    RemoveGitHook(ui.GitRoot);
+                    setStatus(L.T("hook.removed_ok"), false);
+                } else {
+                    InstallGitHook(ui.GitRoot);
+                    setStatus(L.T(state == GitHookState.Outdated ? "hook.updated_ok" : "hook.installed_ok"), false);
+                }
+                ui.HookState = GetGitHookState(ui.GitRoot, false);
+                updateHookBadge();
+            } catch (Exception ex) { setStatus(ex.Message, true); }
+        };
 
         updateSelection = () => {
             for (int i = 0; i < uiEntries.Count; i++) {
@@ -1881,6 +2085,7 @@ Screenshot automation:
                     setStatus($"{fmtDisplay}   {string.Join("  ", schemeNames)}   {backupStatus}", false);
                 }
             }
+            updateHookBadge();
             updateUndoItem();
         };
 
@@ -1979,7 +2184,8 @@ Screenshot automation:
             form.TopMost = false;
             updateSelection();
 
-            // ── Update-Check (feuert im Hintergrund, blockiert nichts) ────────────
+            // ── Update-Check (feuert im Hintergrund, blockiert nichts; im MS Store deaktiviert) ──
+            if (!MsixEnvironment.IsPackaged)
             Task.Run(async () => {
                 try {
                     using var http = new System.Net.Http.HttpClient();
@@ -2013,14 +2219,39 @@ Screenshot automation:
                     var ignoreDirs  = BuildEffectiveIgnoreDirs(settings, uiCaptured.Entry);
                     var ignoreFiles = BuildEffectiveIgnoreFiles(settings, uiCaptured.Entry);
                     var newerFiles  = GetNewerFiles(uiCaptured.FilePath, 30, ignoreDirs, ignoreFiles);
+                    string pDir     = Path.GetDirectoryName(uiCaptured.FilePath);
+                    var syncDrift   = TextVersionSource.FindSyncDrift(uiCaptured.Entry, pDir, uiCaptured.OriginalVersion);
+                    string gDir     = pDir != null ? FindGitDir(pDir) : null;
+                    string gRoot    = gDir != null ? Path.GetDirectoryName(gDir) : null;
+                    var hookState   = gRoot != null
+                        ? GetGitHookState(gRoot, uiCaptured.Entry.VersionSource != null)
+                        : GitHookState.None;
+                    HashSet<string> localTags = null;
+                    if (gRoot != null) {
+                        string tagList = TryRunGit(gRoot, "tag -l");
+                        if (tagList != null) {
+                            localTags = new HashSet<string>(
+                                tagList.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                                       .Select(t => t.Trim()),
+                                StringComparer.OrdinalIgnoreCase);
+                        }
+                    }
 
                     form.BeginInvoke(new Action(() => {
-                        if (newerFiles.Count > 0) {
+                        uiCaptured.GitRoot      = gRoot;
+                        uiCaptured.HookState    = hookState;
+                        uiCaptured.ExistingTags = localTags;
+                        uiCaptured.HasSyncDrift = syncDrift.Count > 0;
+                        if (newerFiles.Count > 0 || syncDrift.Count > 0) {
                             uiCaptured.HasIssues = true;
                             uiCaptured.StatusStrip.BackColor = Color.FromArgb(255, 140, 0);
                             uiCaptured.StatusStrip.Width = 8;
-                            string tip = L.T("status.newer_files", newerFiles.Count) + "\n" +
-                                         string.Join("\n", newerFiles);
+                            var tipParts = new List<string>();
+                            if (newerFiles.Count > 0)
+                                tipParts.Add(L.T("status.newer_files", newerFiles.Count) + "\n" + string.Join("\n", newerFiles));
+                            if (syncDrift.Count > 0)
+                                tipParts.Add(L.T("status.sync_drift", syncDrift.Count) + "\n" + string.Join("\n", syncDrift));
+                            string tip = string.Join("\n\n", tipParts);
                             uiCaptured.StaleInfo = tip;
                             toolTip.SetToolTip(uiCaptured.StatusStrip, tip);
                         } else {
@@ -2033,6 +2264,7 @@ Screenshot automation:
                         done++;
                         applyFilter();
                         if (done == total) updateSelection(); // Statuszeile wiederherstellen
+                        else updateHookBadge();
                     }));
                 });
             }
@@ -2051,10 +2283,57 @@ Screenshot automation:
                 form.TopMost = true;
                 Application.DoEvents();
 
-                // Hook-mode screenshot: just capture the form and exit
+                // Source-dialog screenshot: open EditVersionSource on the target file and exit
+                if (ScreenshotSourceFile != null && File.Exists(ScreenshotSourceFile)) {
+                    EditVersionSource(form, Path.GetDirectoryName(ScreenshotSourceFile), ScreenshotSourceFile, null);
+                    form.DialogResult = DialogResult.Cancel;
+                    form.Close();
+                    return;
+                }
+
+                // Hook-mode screenshot: optionally simulate bump + tag checkbox, then capture and exit
                 if (ScreenshotHookStaged > -2) {
+                    if (ScreenshotHookBump >= 0 && uiEntries.Count > 0) {
+                        var ui = uiEntries[0];
+                        ui.VersionBox.Text = ui.Scheme.Bump(ui.VersionBox.Text, ScreenshotHookBump);
+                        ui.VersionBox.BackColor = changedBg;
+                        updateCommitButton();
+                        if (chkCreateTag != null) chkCreateTag.Checked = true;
+                        Application.DoEvents();
+                        await Task.Delay(120);
+                    }
                     string hookPath = Path.Combine(scDir, $"hook-{scLang}-{scVer}.png");
                     SaveCompositeScreenshot(hookPath, Color.White, form);
+                    form.DialogResult = DialogResult.Cancel;
+                    form.Close();
+                    return;
+                }
+
+                // Context-menu screenshot: select row, show Hook badge + painted row context menu
+                if (ScreenshotContext >= 0 && ScreenshotContext < uiEntries.Count) {
+                    selectedIndex = ScreenshotContext;
+                    var ctxUi = uiEntries[ScreenshotContext];
+                    if (ctxUi.HookState == GitHookState.None) ctxUi.HookState = GitHookState.Active;
+                    updateSelection();
+                    Application.DoEvents();
+                    await Task.Delay(120);
+                    string ctxPath = Path.Combine(scDir, $"context-{scLang}-{scVer}.png");
+                    SaveCompositeScreenshot(ctxPath, Color.White, form);
+                    string ver = ctxUi.VersionBox.Text.Trim();
+                    string tagName = ver.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? ver : "v" + ver;
+                    var rowScr = ctxUi.SelectionPanel.RectangleToScreen(ctxUi.SelectionPanel.ClientRectangle);
+                    var anchor = new Rectangle(rowScr.Left + 150, rowScr.Top + 18, 10, 10);
+                    var menuEntries = new (string Text, Color? Accent, bool Separator)[] {
+                        (L.T("menu.edit_settings"), null, false),
+                        (L.T("menu.open_explorer"), null, false),
+                        (L.T("menu.add_version_fav"), Color.FromArgb(200, 150, 0), false),
+                        ("", null, true),
+                        (L.T("menu.tag_head", tagName), Color.FromArgb(46, 160, 105), false),
+                        (L.T("menu.tag_head_push", tagName), Color.FromArgb(46, 160, 105), false),
+                        (L.T("menu.push_all_tags"), Color.FromArgb(46, 160, 105), false),
+                        (ctxUi.HookState == GitHookState.Active ? L.T("hook.remove") : L.T("hook.install"), Color.FromArgb(46, 160, 105), false),
+                    };
+                    PaintContextMenuOnPng(ctxPath, form.Bounds, anchor, menuEntries);
                     form.DialogResult = DialogResult.Cancel;
                     form.Close();
                     return;
@@ -2064,8 +2343,10 @@ Screenshot automation:
                 TokenHint dropHint  = null;
                 Rectangle anchorScr = default;
                 if (ScreenshotRow >= 0 && ScreenshotRow < uiEntries.Count) {
-                    selectedIndex = ScreenshotRow; updateSelection();
+                    selectedIndex = ScreenshotRow;
                     var ui = uiEntries[ScreenshotRow];
+                    if (ui.HookState == GitHookState.None) ui.HookState = GitHookState.Active;
+                    updateSelection();
                     string snapVer = ui.VersionBox.Text;
                     for (int p = snapVer.Length; p >= 0; p--) {
                         var th = ui.Scheme.GetTokenAt(snapVer, p);
@@ -2099,16 +2380,23 @@ Screenshot automation:
         }
 #endif
 
+        var syncedPathsForHook = new List<string>();
         if (form.ShowDialog() == DialogResult.OK) {
             foreach (var ui in uiEntries) {
-                if (ui.VersionBox.Text != ui.OriginalVersion) {
+                bool primaryChanged = ui.VersionBox.Text != ui.OriginalVersion;
+                if (primaryChanged || ui.HasSyncDrift) {
                     try {
-                        if (ui.Entry.VersionSource is { } source) {
-                            source.Write(ui.FilePath, ui.OriginalVersion, ui.VersionBox.Text, ui.Backup);
-                        } else {
-                            if (ui.Backup) File.Copy(ui.FilePath, ui.FilePath + ".bak", true);
-                            File.WriteAllText(ui.FilePath, ui.VersionBox.Text);
+                        if (primaryChanged) {
+                            if (ui.Entry.VersionSource is { } source) {
+                                source.Write(ui.FilePath, ui.OriginalVersion, ui.VersionBox.Text, ui.Backup);
+                            } else {
+                                if (ui.Backup) File.Copy(ui.FilePath, ui.FilePath + ".bak", true);
+                                File.WriteAllText(ui.FilePath, ui.VersionBox.Text);
+                            }
                         }
+                        var written = TextVersionSource.WriteSyncTargets(
+                            ui.Entry, Path.GetDirectoryName(ui.FilePath), ui.VersionBox.Text, ui.Backup);
+                        syncedPathsForHook.AddRange(written);
                     } catch (Exception ex) { MessageBox.Show(L.T("error.save", ex.Message)); }
                 }
             }
@@ -2125,9 +2413,16 @@ Screenshot automation:
             if (lastCommit.HasValue) {
                 bool bumped = File.GetLastWriteTimeUtc(vf) > lastCommit.Value;
                 if (bumped) {
-                    // Stage VERSION so the bump lands in the same commit ("Bump & Commit")
+                    // Stage VERSION and any synced target files so the bump lands in the same commit
                     TryRunGit(projectDir, $"add \"{vf}\"");
-                    // Auto-tag HEAD after the commit via post-commit hook when requested
+                    foreach (string sp in syncedPathsForHook.Distinct(StringComparer.OrdinalIgnoreCase))
+                        TryRunGit(projectDir, $"add \"{sp}\"");
+                    // Remember per-repo tag preference and auto-tag HEAD after commit when requested
+                    if (chkCreateTag != null && checkGitRoot != null) {
+                        appConfig.HookTagRepos ??= new(StringComparer.OrdinalIgnoreCase);
+                        appConfig.HookTagRepos[NormalizeHistoryPath(checkGitRoot)] = chkCreateTag.Checked;
+                        SaveAppConfig(appConfig);
+                    }
                     if (chkCreateTag?.Checked == true) {
                         string newVer = "";
                         try { newVer = File.ReadAllText(vf).Trim(); } catch { }
@@ -2248,6 +2543,56 @@ Screenshot automation:
         }
     }
 
+    static void PaintContextMenuOnPng(string pngPath, Rectangle formScreenRect, Rectangle anchorScreenRect,
+                                      (string Text, Color? Accent, bool Separator)[] entries) {
+        Bitmap bmp;
+        using (var fs = new FileStream(pngPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            bmp = new Bitmap(fs);
+        using (bmp)
+        using (var g = Graphics.FromImage(bmp)) {
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using var fMenu = new Font("Segoe UI", 9F);
+            Color bgColor  = Theme.BgMid;
+            Color sepColor = Theme.Sep;
+            Color fgColor  = Theme.Fg;
+            int itemH = 24, sepH = 7, padX = 14, padY = 4;
+
+            int menuW = 180;
+            foreach (var e in entries) {
+                if (e.Separator) continue;
+                int w = TextRenderer.MeasureText(e.Text, fMenu).Width + padX * 2 + 8;
+                if (w > menuW) menuW = w;
+            }
+            int menuH = padY * 2 + entries.Sum(e => e.Separator ? sepH : itemH);
+
+            int bx = anchorScreenRect.Left - formScreenRect.Left;
+            int by = anchorScreenRect.Bottom - formScreenRect.Top;
+            bx = Math.Max(4, Math.Min(bx, bmp.Width  - menuW - 6));
+            by = Math.Max(4, Math.Min(by, bmp.Height - menuH - 6));
+
+            using var shadow = new SolidBrush(Color.FromArgb(80, 0, 0, 0));
+            g.FillRectangle(shadow, bx + 3, by + 3, menuW, menuH);
+            using var bgBrush = new SolidBrush(bgColor);
+            g.FillRectangle(bgBrush, bx, by, menuW, menuH);
+            using var borderPen = new Pen(sepColor);
+            g.DrawRectangle(borderPen, bx, by, menuW - 1, menuH - 1);
+
+            int y = by + padY;
+            using var sepPen = new Pen(sepColor);
+            foreach (var e in entries) {
+                if (e.Separator) {
+                    g.DrawLine(sepPen, bx + 6, y + sepH / 2, bx + menuW - 6, y + sepH / 2);
+                    y += sepH;
+                } else {
+                    TextRenderer.DrawText(g, e.Text, fMenu, new Rectangle(bx + padX, y, menuW - padX * 2, itemH),
+                        e.Accent ?? fgColor, bgColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                    y += itemH;
+                }
+            }
+            bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
 #endif
 
     static void ShowSettingsDialog(Form owner, Settings settings, string jsonPath, int initialEntryIndex = 0) {
@@ -2256,6 +2601,7 @@ Screenshot automation:
         var entries = settings.Paths.Select(e => new ProjectEntry {
             Path = e.Path, Name = e.Name, Icon = e.Icon, Scheme = e.Scheme,
             Format = e.Format, ResetOnBump = e.ResetOnBump, Backup = e.Backup, VersionSource = e.VersionSource,
+            SyncTargets = e.SyncTargets != null && e.SyncTargets.Count > 0 ? new List<TextVersionSource>(e.SyncTargets) : null,
             IgnoreDirs  = new List<string>(e.IgnoreDirs  ?? []),
             IgnoreFiles = new List<string>(e.IgnoreFiles ?? []),
         }).ToList();
@@ -2273,7 +2619,7 @@ Screenshot automation:
         Font  fMono   = new Font("Consolas", 9F);
 
         using var dlg = new Form {
-            Text = L.T("settings.title"), Width = 620, Height = 761,
+            Text = L.T("settings.title"), Width = 620, Height = 776,
             StartPosition = FormStartPosition.CenterParent,
             BackColor = bgMid, ForeColor = fgW,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -2316,19 +2662,19 @@ Screenshot automation:
             return d;
         }
 
-        // ── Global ignore ──────────────────────────────────────────────────────
+        // ── Global ignore & shell integration ─────────────────────────────────
         var grpGlobal = new GroupBox {
-            Parent = dlg, Text = L.T("settings.group_global"), Left = 12, Top = 8, Width = 576, Height = 192,
+            Parent = dlg, Text = L.T("settings.group_global"), Left = 12, Top = 8, Width = 576, Height = 214,
             Font = fUI, ForeColor = Theme.FgDim,
         };
-        new Label { Parent = grpGlobal, Text = L.T("settings.ignore_dirs"),  Left = 8, Top = 22, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
-        var tbGlobalIgnoreDirs  = new TextBox { Parent = grpGlobal, Left = 116, Top = 20, Width = 448, Height = 36, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = ListToText(globalIgnoreDirs) };
-        new Label { Parent = grpGlobal, Text = L.T("settings.ignore_files"), Left = 8, Top = 68, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
-        var tbGlobalIgnoreFiles = new TextBox { Parent = grpGlobal, Left = 116, Top = 66, Width = 448, Height = 36, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = ListToText(globalIgnoreFiles) };
-        new Label { Parent = grpGlobal, Text = L.T("settings.lists"), Left = 8, Top = 116, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
-        var tbGlobalLists = new TextBox { Parent = grpGlobal, Left = 116, Top = 114, Width = 418, Height = 36, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = DictToListsText(settings.Lists) };
+        new Label { Parent = grpGlobal, Text = L.T("settings.ignore_dirs"),  Left = 8, Top = 20, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
+        var tbGlobalIgnoreDirs  = new TextBox { Parent = grpGlobal, Left = 116, Top = 18, Width = 448, Height = 32, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = ListToText(globalIgnoreDirs) };
+        new Label { Parent = grpGlobal, Text = L.T("settings.ignore_files"), Left = 8, Top = 58, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
+        var tbGlobalIgnoreFiles = new TextBox { Parent = grpGlobal, Left = 116, Top = 56, Width = 448, Height = 32, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = ListToText(globalIgnoreFiles) };
+        new Label { Parent = grpGlobal, Text = L.T("settings.lists"), Left = 8, Top = 96, Width = 104, Height = 20, TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
+        var tbGlobalLists = new TextBox { Parent = grpGlobal, Left = 116, Top = 94, Width = 418, Height = 32, BackColor = bgLight, ForeColor = fgW, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = DictToListsText(settings.Lists) };
         var btnListsHelp = new Button {
-            Parent = grpGlobal, Text = "\u24D8", Left = 538, Top = 117, Width = 30, Height = 30,
+            Parent = grpGlobal, Text = "\u24D8", Left = 538, Top = 95, Width = 30, Height = 30,
             FlatStyle = FlatStyle.Flat, BackColor = bgMid, ForeColor = Theme.IsDark ? Color.LightSkyBlue : Color.FromArgb(0, 100, 190), Font = new Font("Segoe UI Symbol", 11F),
             TextAlign = ContentAlignment.MiddleCenter, UseCompatibleTextRendering = true,
         };
@@ -2339,20 +2685,40 @@ Screenshot automation:
         var tipLists = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 };
         tipLists.SetToolTip(btnListsHelp, L.T("settings.parameter_help"));
         tipLists.SetToolTip(tbGlobalLists, L.T("settings.lists_tip"));
-        new Label { Parent = grpGlobal, Text = L.T("settings.history"), Left = 8, Top = 162, Width = 82, Height = 20,
+        new Label { Parent = grpGlobal, Text = L.T("settings.history"), Left = 8, Top = 134, Width = 104, Height = 20,
             TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
-        var nudHistory = new NumericUpDown { Parent = grpGlobal, Left = 96, Top = 160, Width = 60, Height = 23,
+        var nudHistory = new NumericUpDown { Parent = grpGlobal, Left = 116, Top = 132, Width = 60, Height = 23,
             Minimum = 1, Maximum = 20, Value = appCfg.HistoryMaxLength,
             BackColor = bgLight, ForeColor = fgW, Font = fMono };
-        new Label { Parent = grpGlobal, Left = 162, Top = 163, Width = 280, Height = 18,
+        new Label { Parent = grpGlobal, Left = 182, Top = 135, Width = 380, Height = 18,
             Text = L.T("settings.history_help"), Font = fUI, ForeColor = Color.FromArgb(160, 160, 165) };
 
+        bool origShellFolder   = ShellIntegration.IsFolderMenuEnabled();
+        bool origShellVersion  = ShellIntegration.IsVersionMenuEnabled();
+        bool origShellSettings = ShellIntegration.IsSettingsMenuEnabled();
+        bool origShellDblClick = ShellIntegration.IsDoubleClickEnabled();
+        new Label { Parent = grpGlobal, Text = L.T("settings.shell"), Left = 8, Top = 164, Width = 104, Height = 20,
+            TextAlign = ContentAlignment.MiddleRight, Font = fUI, ForeColor = fgW };
+        var cbShellFolder   = new CheckBox { Parent = grpGlobal, Text = L.T("settings.shell_folder"),   Left = 116, Top = 163, Width = 216, Height = 20, Font = fUI, ForeColor = fgW, Checked = origShellFolder };
+        var cbShellVersion  = new CheckBox { Parent = grpGlobal, Text = L.T("settings.shell_version"),  Left = 336, Top = 163, Width = 230, Height = 20, Font = fUI, ForeColor = fgW, Checked = origShellVersion };
+        var cbShellSettings = new CheckBox { Parent = grpGlobal, Text = L.T("settings.shell_settings"), Left = 116, Top = 186, Width = 216, Height = 20, Font = fUI, ForeColor = fgW, Checked = origShellSettings };
+        var cbShellDblClick = new CheckBox { Parent = grpGlobal, Text = L.T("settings.shell_dblclick"), Left = 336, Top = 186, Width = 230, Height = 20, Font = fUI, ForeColor = fgW, Checked = origShellDblClick };
+        if (MsixEnvironment.IsPackaged) {
+            cbShellDblClick.Checked = false;
+            cbShellDblClick.Enabled = false;
+        }
+        var tipShell = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 };
+        tipShell.SetToolTip(cbShellFolder,   L.T("settings.shell_folder_tip"));
+        tipShell.SetToolTip(cbShellVersion,  L.T("settings.shell_version_tip"));
+        tipShell.SetToolTip(cbShellSettings, L.T("settings.shell_settings_tip"));
+        tipShell.SetToolTip(cbShellDblClick, L.T(MsixEnvironment.IsPackaged ? "settings.shell_dblclick_msix_tip" : "settings.shell_dblclick_tip"));
+
         // ── Project list ──────────────────────────────────────────────────────
-        new Label { Parent = dlg, Text = L.T("settings.projects"), Left = 12, Top = 210, Width = 100, Height = 18,
+        new Label { Parent = dlg, Text = L.T("settings.projects"), Left = 12, Top = 230, Width = 100, Height = 18,
             Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = fgW };
 
         Button SmallBtn(string t, int x) => new Button {
-            Parent = dlg, Text = t, Left = x, Top = 204, Width = 32, Height = 26,
+            Parent = dlg, Text = t, Left = x, Top = 224, Width = 32, Height = 26,
             FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW,
             Font = new Font("Segoe UI", 10F) };
         var btnAdd    = SmallBtn("+",  452);
@@ -2361,14 +2727,14 @@ Screenshot automation:
         var btnDown   = SmallBtn("↓",  558);
 
         var lstEntries = new ListBox {
-            Parent = dlg, Left = 12, Top = 232, Width = 576, Height = 90,
+            Parent = dlg, Left = 12, Top = 252, Width = 576, Height = 82,
             BackColor = bgDark, ForeColor = fgW, Font = fUI,
             BorderStyle = BorderStyle.FixedSingle,
         };
 
         // ── Detail group ──────────────────────────────────────────────────────
         var grp = new GroupBox {
-            Parent = dlg, Text = L.T("settings.entry"), Left = 12, Top = 330, Width = 576, Height = 335,
+            Parent = dlg, Text = L.T("settings.entry"), Left = 12, Top = 342, Width = 576, Height = 335,
             Font = fUI, ForeColor = Theme.FgDim,
         };
 
@@ -2380,11 +2746,14 @@ Screenshot automation:
         var lblStatus = new Label { Parent = grp, Left = 96, Top = 50, Width = 460, Height = 18, Font = new Font("Segoe UI", 8.5F) };
         GrpLbl(L.T("settings.name"),    76); var tbName   = GrpTb(76, 460);
         GrpLbl(L.T("settings.icon"),   108); var tbIcon   = GrpTb(108, 368); var btnBrowseIcon = BrowseBtn(108);
-        var cbBackup = new CheckBox { Parent = grp, Text = L.T("settings.backup"), Left = 430, Top = 140, Width = 90, Font = fUI, ForeColor = fgW };
+        var cbBackup = new CheckBox { Parent = grp, Text = L.T("settings.backup"), Left = 418, Top = 140, Width = 72, Font = fUI, ForeColor = fgW };
         var tipFmt   = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300 };
         var lblFormat = GrpLbl(L.T("settings.format"), 138); var tbFormat = GrpTb(138, 280);
-        var btnSource = new Button { Parent = grp, Left = 510, Top = 136, Width = 74, Height = 26,
+        var btnSource = new Button { Parent = grp, Left = 494, Top = 136, Width = 68, Height = 26,
             Text = L.T("settings.source"), FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW };
+        var btnSyncTargets = new Button { Parent = grp, Left = 418, Top = 166, Width = 144, Height = 24,
+            Text = L.T("settings.sync_targets"), FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW, Font = fUI };
+        tipFmt.SetToolTip(btnSyncTargets, L.T("settings.sync_targets_tip"));
         var btnFormatHelp = new Button {
             Parent = grp, Text = "\u24D8", Left = 382, Top = 134, Width = 30, Height = 30,
             FlatStyle = FlatStyle.Flat, BackColor = bgMid, ForeColor = Theme.IsDark ? Color.LightSkyBlue : Color.FromArgb(0, 100, 190), Font = new Font("Segoe UI Symbol", 11F),
@@ -2451,8 +2820,8 @@ Screenshot automation:
             Text = L.T("hook.label"),
         };
         // ── Save / Cancel ─────────────────────────────────────────────────────
-        var btnCancel = new Button { Parent = dlg, Text = L.T("btn.cancel"), Left = 380, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW, Font = fUI, DialogResult = DialogResult.Cancel };
-        var btnSave   = new Button { Parent = dlg, Text = L.T("btn.save"),   Left = 488, Top = 675, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW, Font = new Font("Segoe UI", 10F, FontStyle.Bold) };
+        var btnCancel = new Button { Parent = dlg, Text = L.T("btn.cancel"), Left = 380, Top = 687, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = bgBtn, ForeColor = fgW, Font = fUI, DialogResult = DialogResult.Cancel };
+        var btnSave   = new Button { Parent = dlg, Text = L.T("btn.save"),   Left = 488, Top = 687, Width = 100, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = fgW, Font = new Font("Segoe UI", 10F, FontStyle.Bold) };
         new ToolTip().SetToolTip(btnSave,   L.T("btn.save_tip"));
         new ToolTip().SetToolTip(btnCancel, L.T("btn.cancel_tip"));
         dlg.CancelButton = btnCancel;
@@ -2526,6 +2895,8 @@ Screenshot automation:
             bool hasGit = Directory.Exists(Path.Combine(dir, ".git"));
             btnHook.Enabled = hasGit && e.VersionSource == null;
             btnHook.Text    = hasGit && HasGitHook(dir) ? L.T("hook.remove") : L.T("hook.install");
+            int syncCount   = e.SyncTargets?.Count ?? 0;
+            btnSyncTargets.Text = syncCount > 0 ? L.T("settings.sync_targets_count", syncCount) : L.T("settings.sync_targets");
             ValidatePath();
             loading = false;
         }
@@ -2620,6 +2991,19 @@ Screenshot automation:
                 ValidatePath();
             } catch (Exception ex) { MessageBox.Show(dlg, L.T("error.read_version_file", ex.Message)); }
         };
+        btnSyncTargets.Click += (s, e) => {
+            if (current < 0) return;
+            Flush();
+            var entry = entries[current];
+            string directory = ResolveProjectPath(entry.Path, jsonPath);
+            if (!Directory.Exists(directory)) return;
+            var updated = EditSyncTargets(dlg, directory, entry.SyncTargets);
+            if (updated == null) return;
+            entry.SyncTargets = updated.Count > 0 ? updated : null;
+            btnSyncTargets.Text = updated.Count > 0
+                ? L.T("settings.sync_targets_count", updated.Count)
+                : L.T("settings.sync_targets");
+        };
         cbBackup.CheckedChanged += (s, e) => { if (!loading) Flush(); };
 
         btnBrowsePath.Click += (s, e) => {
@@ -2691,6 +3075,10 @@ Screenshot automation:
             settings.Lists       = ListsTextToDict(tbGlobalLists.Text);
             appCfg.HistoryMaxLength = (int)nudHistory.Value;
             SaveAppConfig(appCfg);
+            if (cbShellFolder.Checked   != origShellFolder)   ShellIntegration.SetFolderMenu(cbShellFolder.Checked);
+            if (cbShellVersion.Checked  != origShellVersion)  ShellIntegration.SetVersionMenu(cbShellVersion.Checked);
+            if (cbShellSettings.Checked != origShellSettings) ShellIntegration.SetSettingsMenu(cbShellSettings.Checked);
+            if (cbShellDblClick.Checked != origShellDblClick) ShellIntegration.SetDoubleClick(cbShellDblClick.Checked);
             try {
                 File.WriteAllText(jsonPath, JsonSerializer.Serialize(settings,
                     new JsonSerializerOptions { WriteIndented = true }));
@@ -2704,8 +3092,8 @@ Screenshot automation:
 
         RefreshList(Math.Max(0, Math.Min(initialEntryIndex, entries.Count - 1)));
         LoadEntry(Math.Max(0, Math.Min(initialEntryIndex, entries.Count - 1)));
-                new Label {
-            Parent = dlg, Left = 12, Top = 688, Width = 592, Height = 16,
+        new Label {
+            Parent = dlg, Left = 12, Top = 700, Width = 360, Height = 16,
             Text = jsonPath,
             Font = new Font("Segoe UI", 7.5F),
             ForeColor = Color.FromArgb(110, 110, 115),
@@ -2753,7 +3141,7 @@ Screenshot automation:
             MinimizeBox = false, MaximizeBox = false };
         var contents = new TextBox { Parent = dialog, Left = 12, Top = 12, Width = 656, Height = 290,
             Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false,
-            Font = new Font("Consolas", 10F), Text = text };
+            Font = new Font("Consolas", 10F), Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n") };
         var suggest = new Button { Parent = dialog, Left = 12, Top = 310, Width = 248, Height = 28,
             Text = L.T("settings.source_from_selection") };
         var pattern = new TextBox { Parent = dialog, Left = 12, Top = 346, Width = 656, Height = 24,
@@ -2794,7 +3182,7 @@ Screenshot automation:
         suggest.Click += (s, e) => SuggestPattern();
         if (pattern.TextLength == 0) {
             var guess = System.Text.RegularExpressions.Regex.Match(contents.Text,
-                @"(?i)\bversion\b\s*[=:]\s*['""]?(?<version>[0-9]+(?:\.[0-9]+)+(?:[-+][\w.\-]+)?)");
+                @"(?i)\bversion\b['""]?\s*[=:]\s*['""]?(?<version>[0-9]+(?:\.[0-9]+)+(?:[-+][\w.\-]+)?)");
             if (guess.Groups["version"] is { Success: true } value) {
                 contents.Select(value.Index, value.Length);
                 SuggestPattern();
@@ -2802,13 +3190,125 @@ Screenshot automation:
         }
         ValidateRule();
         dialog.Shown += (s, e) => { contents.Focus(); contents.ScrollToCaret(); };
+#if DEMO
+        if (ScreenshotDir != null && ScreenshotSourceFile != null) {
+            string scDir = ScreenshotDir;
+            string scLang = L.Lang;
+            string scVer = "";
+            try {
+                var asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using var stream = asm.GetManifestResourceStream("VerBump.VERSION");
+                if (stream != null) scVer = new StreamReader(stream).ReadToEnd().Trim();
+            } catch { }
+            dialog.TopMost = true;
+            dialog.Shown += async (s, e) => {
+                await Task.Delay(350);
+                Application.DoEvents();
+                SaveCompositeScreenshot(Path.Combine(scDir, $"source-{scLang}-{scVer}.png"), Color.White, dialog);
+                dialog.DialogResult = DialogResult.Cancel;
+                dialog.Close();
+            };
+        }
+#endif
         return dialog.ShowDialog(owner) == DialogResult.OK ? rule : null;
+    }
+
+    static List<TextVersionSource> EditSyncTargets(Form owner, string directory, List<TextVersionSource> existing) {
+        var items = new List<TextVersionSource>(existing ?? []);
+        using var dlg = new Form {
+            Text = L.T("settings.sync_targets_title"), StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(560, 300), FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false, MaximizeBox = false, BackColor = Theme.BgMid, ForeColor = Theme.Fg,
+        };
+        var fUI = new Font("Segoe UI", 9F);
+        new Label {
+            Parent = dlg, Left = 12, Top = 10, Width = 536, Height = 20,
+            Text = L.T("settings.sync_targets_hint"), Font = fUI, ForeColor = Theme.FgDim,
+        };
+        var list = new ListBox {
+            Parent = dlg, Left = 12, Top = 36, Width = 414, Height = 204,
+            BackColor = Theme.BgLight, ForeColor = Theme.Fg, Font = new Font("Consolas", 9F),
+            BorderStyle = BorderStyle.FixedSingle,
+        };
+        Button SideBtn(string text, int y) => new Button {
+            Parent = dlg, Text = text, Left = 436, Top = y, Width = 112, Height = 28,
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.BgBtn, ForeColor = Theme.Fg, Font = fUI,
+        };
+        var btnAdd    = SideBtn(L.T("settings.sync_add"),    36);
+        var btnEdit   = SideBtn(L.T("settings.sync_edit"),   72);
+        var btnRemove = SideBtn(L.T("settings.sync_remove"), 108);
+        var btnCancel = new Button {
+            Parent = dlg, Text = L.T("btn.cancel"), Left = 354, Top = 254, Width = 92, Height = 30,
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.BgBtn, ForeColor = Theme.Fg, Font = fUI,
+            DialogResult = DialogResult.Cancel,
+        };
+        var btnOk = new Button {
+            Parent = dlg, Text = L.T("btn.ok"), Left = 456, Top = 254, Width = 92, Height = 30,
+            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = Color.White, Font = fUI,
+            DialogResult = DialogResult.OK,
+        };
+        dlg.CancelButton = btnCancel;
+        dlg.AcceptButton = btnOk;
+
+        void RefreshItems(int selectIdx = -1) {
+            list.Items.Clear();
+            foreach (var t in items) {
+                string full = Path.Combine(directory, t.FilePath);
+                string status;
+                try { status = File.Exists(full) ? t.Read(full) : "⚠ missing"; }
+                catch { status = "⚠ pattern error"; }
+                list.Items.Add($"{t.FilePath}   [{status}]");
+            }
+            if (selectIdx >= 0 && selectIdx < items.Count) list.SelectedIndex = selectIdx;
+            else if (items.Count > 0) list.SelectedIndex = 0;
+            btnEdit.Enabled   = list.SelectedIndex >= 0;
+            btnRemove.Enabled = list.SelectedIndex >= 0;
+        }
+
+        list.SelectedIndexChanged += (s, e) => {
+            btnEdit.Enabled   = list.SelectedIndex >= 0;
+            btnRemove.Enabled = list.SelectedIndex >= 0;
+        };
+        btnAdd.Click += (s, e) => {
+            using var picker = new OpenFileDialog { Title = L.T("settings.source"), InitialDirectory = directory };
+            if (picker.ShowDialog(dlg) != DialogResult.OK) return;
+            try {
+                var rule = EditVersionSource(dlg, directory, picker.FileName, null);
+                if (rule == null) return;
+                int existingIdx = items.FindIndex(x => string.Equals(x.FilePath, rule.FilePath, StringComparison.OrdinalIgnoreCase));
+                if (existingIdx >= 0) items[existingIdx] = rule;
+                else items.Add(rule);
+                RefreshItems(existingIdx >= 0 ? existingIdx : items.Count - 1);
+            } catch (Exception ex) { MessageBox.Show(dlg, L.T("error.read_version_file", ex.Message)); }
+        };
+        btnEdit.Click += (s, e) => {
+            int idx = list.SelectedIndex;
+            if (idx < 0 || idx >= items.Count) return;
+            string full = Path.Combine(directory, items[idx].FilePath);
+            if (!File.Exists(full)) { MessageBox.Show(dlg, L.T("error.read_version_file", full)); return; }
+            try {
+                var rule = EditVersionSource(dlg, directory, full, items[idx]);
+                if (rule == null) return;
+                items[idx] = rule;
+                RefreshItems(idx);
+            } catch (Exception ex) { MessageBox.Show(dlg, L.T("error.read_version_file", ex.Message)); }
+        };
+        btnRemove.Click += (s, e) => {
+            int idx = list.SelectedIndex;
+            if (idx < 0 || idx >= items.Count) return;
+            items.RemoveAt(idx);
+            RefreshItems(Math.Min(idx, items.Count - 1));
+        };
+        RefreshItems();
+        return dlg.ShowDialog(owner) == DialogResult.OK ? items : null;
     }
 
     const string HookMarker = "# --- VerBump pre-commit ---";
 
-    static string GitHookPath(string projectDir) =>
-        Path.Combine(projectDir, ".git", "hooks", "pre-commit");
+    static string GitHookPath(string projectDir) {
+        string gitDir = FindGitDir(projectDir) ?? Path.Combine(projectDir, ".git");
+        return Path.Combine(gitDir, "hooks", "pre-commit");
+    }
 
     static int CompareVersionStrings(string a, string b) {
         var pa = System.Text.RegularExpressions.Regex.Split(a ?? "", @"[^a-zA-Z0-9]+");
@@ -2829,22 +3329,71 @@ Screenshot automation:
         return File.Exists(hookFile) && File.ReadAllText(hookFile).Contains(HookMarker);
     }
 
-    static void InstallGitHook(string projectDir) {
-        string hooksDir = Path.Combine(projectDir, ".git", "hooks");
-        if (!Directory.Exists(hooksDir)) return;
+    static GitHookState GetGitHookState(string projectDir, bool hasVersionSource) {
+        if (FindGitDir(projectDir) == null) return GitHookState.None;
+        if (hasVersionSource) return GitHookState.NotApplicable;
         string hookFile = GitHookPath(projectDir);
-        string exePath  = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName.Replace('\\', '/');
-        string block    = $"\n{HookMarker}\n\"{exePath}\" --check\n{HookMarker}\n";
+        if (!File.Exists(hookFile)) return GitHookState.Missing;
+        string content = File.ReadAllText(hookFile).Replace("\r\n", "\n");
+        if (!content.Contains(HookMarker)) return GitHookState.Missing;
+
+        // Check if the referenced VerBump.exe inside the hook block still exists
+        var lines = content.Split('\n');
+        bool inBlock = false;
+        foreach (var raw in lines) {
+            string line = raw.Trim();
+            if (line == HookMarker) { inBlock = !inBlock; continue; }
+            if (inBlock && line.Contains("--check")) {
+                int q1 = line.IndexOf('"');
+                int q2 = q1 >= 0 ? line.IndexOf('"', q1 + 1) : -1;
+                if (q1 >= 0 && q2 > q1) {
+                    string exeRef = line[(q1 + 1)..q2].Replace('/', Path.DirectorySeparatorChar);
+                    if (!File.Exists(exeRef)) return GitHookState.Outdated;
+                } else if (line.StartsWith("verbump.exe ", StringComparison.OrdinalIgnoreCase)) {
+                    string alias = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Microsoft", "WindowsApps", "verbump.exe");
+                    if (!File.Exists(alias)) return GitHookState.Outdated;
+                }
+            }
+        }
+
+        // Also flag if a VerBump post-commit hook exists with the older lightweight tag command
+        string postHook = GitPostHookPath(projectDir);
+        if (File.Exists(postHook)) {
+            string postContent = File.ReadAllText(postHook).Replace("\r\n", "\n");
+            if (postContent.Contains(PostHookMarker) && !postContent.Contains(BuildGitPostHookBlock().Trim()))
+                return GitHookState.Outdated;
+        }
+        return GitHookState.Active;
+    }
+
+    static void InstallGitHook(string projectDir) {
+        string hookFile = GitHookPath(projectDir);
+        string hooksDir = Path.GetDirectoryName(hookFile);
+        if (!Directory.Exists(hooksDir)) return;
+        string cmdLine  = MsixEnvironment.IsPackaged
+            ? "verbump.exe --check"
+            : $"\"{System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName.Replace('\\', '/')}\" --check";
+        string block    = $"\n{HookMarker}\n{cmdLine}\n{HookMarker}\n";
         if (File.Exists(hookFile)) {
-            string content = File.ReadAllText(hookFile);
-            if (!content.Contains(HookMarker))
+            string content = File.ReadAllText(hookFile).Replace("\r\n", "\n");
+            if (content.Contains(HookMarker)) {
+                RemoveGitHookBlockOnly(projectDir);
+                if (File.Exists(hookFile))
+                    File.AppendAllText(hookFile, block);
+                else
+                    File.WriteAllText(hookFile, "#!/bin/sh" + block);
+            } else {
                 File.AppendAllText(hookFile, block);
+            }
         } else {
             File.WriteAllText(hookFile, "#!/bin/sh" + block);
         }
+        if (HasGitPostHook(projectDir)) InstallGitPostHook(projectDir);
     }
 
-    static void RemoveGitHook(string projectDir) {
+    static void RemoveGitHookBlockOnly(string projectDir) {
         string hookFile = GitHookPath(projectDir);
         if (!File.Exists(hookFile)) return;
         string content = File.ReadAllText(hookFile);
@@ -2859,6 +3408,11 @@ Screenshot automation:
         string newContent = string.Join("\n", result).Trim();
         if (newContent == "#!/bin/sh" || newContent.Length == 0) File.Delete(hookFile);
         else File.WriteAllText(hookFile, newContent + "\n");
+    }
+
+    static void RemoveGitHook(string projectDir) {
+        RemoveGitHookBlockOnly(projectDir);
+        RemoveGitPostHook(projectDir);
     }
 
     // ── Post-commit hook (auto-tagging via VERBUMP_PENDING_TAG) ───────────────
@@ -2941,6 +3495,7 @@ Screenshot automation:
                     new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new();
                 cfg.RecentSettings = NormalizeHistoryList(cfg.RecentSettings, cfg.HistoryMaxLength);
                 cfg.RecentVersions = NormalizeHistoryList(cfg.RecentVersions, cfg.HistoryMaxLength);
+                cfg.HookTagRepos   = new Dictionary<string, bool>(cfg.HookTagRepos ?? new(), StringComparer.OrdinalIgnoreCase);
                 return cfg;
             }
             // Migrate from old recent-settings.json
@@ -3086,6 +3641,7 @@ Screenshot automation:
         try {
             if (entry.Backup) File.Copy(versionFile, versionFile + ".bak", true);
             File.WriteAllText(versionFile, next);
+            TextVersionSource.WriteSyncTargets(entry, Path.GetDirectoryName(versionFile), next, entry.Backup);
         } catch (Exception ex) {
             MessageBox.Show(L.T("error.write_version_file", ex.Message), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -3250,7 +3806,7 @@ Screenshot automation:
 
         using var dlg = new Form {
             Text            = L.T("info.title"),
-            Width           = 360, Height = 260,
+            Width           = 360, Height = 278,
             StartPosition   = FormStartPosition.CenterParent,
             BackColor       = bgMid, ForeColor = fgW,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -3317,10 +3873,18 @@ Screenshot automation:
             LinkColor = fgDim, ActiveLinkColor = fgW,
         };
         lnkMail.Click += (s, e) => OpenUrl("mailto:verbump@mbaas.de");
+        var lnkCoffee = new LinkLabel {
+            Parent = dlg, Text = L.T("info.coffee"),
+            Left = 24, Top = 204, Width = 200, Height = 18,
+            Font = new Font("Segoe UI", 8F), BackColor = Color.Transparent,
+            LinkColor = Theme.IsDark ? Color.FromArgb(255, 210, 80) : Color.FromArgb(180, 110, 0),
+            ActiveLinkColor = fgW,
+        };
+        lnkCoffee.Click += (s, e) => OpenUrl("https://buymeacoffee.com/mbaas");
 
         // ── Close button ──────────────────────────────────────────────────────
         var btnClose = new Button {
-            Parent = dlg, Text = L.T("btn.ok"), Left = 244, Top = 170, Width = 74, Height = 28,
+            Parent = dlg, Text = L.T("btn.ok"), Left = 244, Top = 184, Width = 74, Height = 28,
             FlatStyle = FlatStyle.Flat, BackColor = Theme.BgLight,
             ForeColor = fgW, Font = fUI, DialogResult = DialogResult.OK,
         };
@@ -3410,28 +3974,33 @@ Screenshot automation:
         return null;
     }
 
-    // Create a git tag for the given version, optionally push it.
-    static void DoGitTag(string projectDir, string version, bool push, Form owner) {
-        if (string.IsNullOrWhiteSpace(version)) return;
+    // Create an annotated git tag for the given version, optionally push it.
+    // If the tag already exists locally and push=true, pushes the existing tag.
+    static bool DoGitTag(string projectDir, string version, bool push, Form owner) {
+        if (string.IsNullOrWhiteSpace(version)) return false;
         string tag = version.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? version : "v" + version;
         // Check whether tag already exists
         string existing = TryRunGit(projectDir, $"tag -l \"{tag}\"");
-        if (existing != null && existing.Trim().Equals(tag, StringComparison.OrdinalIgnoreCase)) {
+        bool alreadyExists = existing != null && existing.Trim().Equals(tag, StringComparison.OrdinalIgnoreCase);
+        if (alreadyExists && !push) {
             MessageBox.Show(L.T("tag.exists", tag), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            return true;
         }
-        if (TryRunGit(projectDir, $"tag -a \"{tag}\" -m \"{tag}\"") == null) {
-            MessageBox.Show(L.T("tag.error_create"), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+        if (!alreadyExists) {
+            if (TryRunGit(projectDir, $"tag -a \"{tag}\" -m \"{tag}\"") == null) {
+                MessageBox.Show(L.T("tag.error_create"), "VerBump", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
         }
         if (push) {
             if (TryRunGit(projectDir, $"push origin \"{tag}\"", 30_000) == null)
                 ShowToast(L.T("tag.error_push", tag), tag);
             else
-                ShowToast(L.T("tag.created_pushed", tag), tag);
+                ShowToast(L.T(alreadyExists ? "tag.pushed" : "tag.created_pushed", tag), tag);
         } else {
             ShowToast(L.T("tag.created", tag), tag);
         }
+        return true;
     }
 
     /// Returns the absolute path of the git repository root that contains
@@ -3541,6 +4110,197 @@ Screenshot automation:
                 CollectNewerFiles(rootDir, sub, threshold, skipFile, max, result, gitignorePatterns, ignoreDirs, ignoreFiles);
             }
         } catch (Exception ex) { Log.Write($"CollectNewerFiles/{dir}", ex); }
+    }
+}
+
+static class ShellIntegration {
+    const string FolderKey     = @"Software\Classes\Directory\shell\VerBump";
+    const string FolderBgKey   = @"Software\Classes\Directory\Background\shell\VerBump";
+    const string VersionOpen   = @"Software\Classes\*\shell\VerBump.Open";
+    const string VersionBump   = @"Software\Classes\*\shell\VerBump.VERSION";
+    const string SettingsKey   = @"Software\Classes\*\shell\VerBump.Settings";
+    const string ExtDotKey     = @"Software\Classes\.";
+    const string ProgId        = "VerBump.VERSIONFile";
+    const string ProgIdKey     = @"Software\Classes\" + ProgId;
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    static string ExePath => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "VerBump.exe");
+
+    static bool KeyExists(string subKey) {
+        try { using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKey); return k != null; }
+        catch { return false; }
+    }
+
+    static string MsixIniPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VerBump", "shell-menu.ini");
+
+    static Dictionary<string, string> ReadMsixIni() {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try {
+            if (!File.Exists(MsixIniPath)) return map;
+            foreach (var raw in File.ReadAllLines(MsixIniPath)) {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith('[') || line.StartsWith(';')) continue;
+                int eq = line.IndexOf('=');
+                if (eq > 0) map[line[..eq].Trim()] = line[(eq + 1)..].Trim();
+            }
+        } catch (Exception ex) { Log.Write("ShellIntegration/ReadMsixIni", ex); }
+        return map;
+    }
+
+    static bool GetMsixFlag(string key) {
+        var map = ReadMsixIni();
+        return !map.TryGetValue(key, out var v) || v != "0";
+    }
+
+    static void SetMsixFlag(string key, bool enable) {
+        try {
+            var map = ReadMsixIni();
+            map[key] = enable ? "1" : "0";
+            map["lang"] = L.Lang;
+            Directory.CreateDirectory(Path.GetDirectoryName(MsixIniPath));
+            var sb = new System.Text.StringBuilder("[ShellMenu]\r\n");
+            foreach (var kv in map) sb.Append(kv.Key).Append('=').Append(kv.Value).Append("\r\n");
+            File.WriteAllText(MsixIniPath, sb.ToString(), new System.Text.UTF8Encoding(false));
+        } catch (Exception ex) { Log.Write($"ShellIntegration/SetMsixFlag/{key}", ex); }
+    }
+
+    public static bool IsFolderMenuEnabled()   => MsixEnvironment.IsPackaged ? GetMsixFlag("folder")   : KeyExists(FolderKey);
+    public static bool IsVersionMenuEnabled()  => MsixEnvironment.IsPackaged ? GetMsixFlag("version")  : (KeyExists(VersionOpen) || KeyExists(VersionBump));
+    public static bool IsSettingsMenuEnabled() => MsixEnvironment.IsPackaged ? GetMsixFlag("settings") : KeyExists(SettingsKey);
+    public static bool IsDoubleClickEnabled() {
+        if (MsixEnvironment.IsPackaged) return false;
+        try {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ExtDotKey);
+            return string.Equals(k?.GetValue("") as string, ProgId, StringComparison.OrdinalIgnoreCase);
+        } catch { return false; }
+    }
+
+    static void DeleteTree(string subKey) {
+        try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(subKey, false); }
+        catch (Exception ex) { Log.Write($"ShellIntegration/delete/{subKey}", ex); }
+    }
+
+    public static void SetFolderMenu(bool enable) {
+        if (MsixEnvironment.IsPackaged) { SetMsixFlag("folder", enable); return; }
+        if (!enable) {
+            DeleteTree(FolderKey);
+            DeleteTree(FolderBgKey);
+            return;
+        }
+        try {
+            string exe = ExePath;
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(FolderKey)) {
+                k.SetValue("", L.T("shell.open_folder"));
+                k.SetValue("Icon", $"{exe},0");
+                using var cmd = k.CreateSubKey("command");
+                cmd.SetValue("", $"\"{exe}\" \"%1\"");
+            }
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(FolderBgKey)) {
+                k.SetValue("", L.T("shell.open_folder"));
+                k.SetValue("Icon", $"{exe},0");
+                using var cmd = k.CreateSubKey("command");
+                cmd.SetValue("", $"\"{exe}\" \"%V\"");
+            }
+        } catch (Exception ex) { Log.Write("ShellIntegration/SetFolderMenu", ex); }
+    }
+
+    public static void SetVersionMenu(bool enable) {
+        if (MsixEnvironment.IsPackaged) { SetMsixFlag("version", enable); return; }
+        if (!enable) {
+            DeleteTree(VersionOpen);
+            DeleteTree(VersionBump);
+            return;
+        }
+        try {
+            string exe = ExePath;
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(VersionOpen)) {
+                k.SetValue("", L.T("shell.open_file"));
+                k.SetValue("Icon", $"{exe},0");
+                k.SetValue("AppliesTo", "System.FileName:=\"VERSION\"");
+                using var cmd = k.CreateSubKey("command");
+                cmd.SetValue("", $"\"{exe}\" \"%1\"");
+            }
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(VersionBump)) {
+                k.SetValue("MUIVerb", L.T("shell.bump_version"));
+                k.SetValue("Icon", $"{exe},0");
+                k.SetValue("AppliesTo", "System.FileName:=\"VERSION\"");
+                k.SetValue("SubCommands", "");
+                void AddBump(string name, string label, int part) {
+                    using var sub = k.CreateSubKey($@"shell\{name}");
+                    sub.SetValue("MUIVerb", label);
+                    using var cmd = sub.CreateSubKey("command");
+                    cmd.SetValue("", $"\"{exe}\" \"%1\" --bump={part}");
+                }
+                AddBump("Bump1", "Major +", 1);
+                AddBump("Bump2", "Minor +", 2);
+                AddBump("Bump3", "Patch +", 3);
+            }
+        } catch (Exception ex) { Log.Write("ShellIntegration/SetVersionMenu", ex); }
+    }
+
+    public static void SetSettingsMenu(bool enable) {
+        if (MsixEnvironment.IsPackaged) { SetMsixFlag("settings", enable); return; }
+        if (!enable) {
+            DeleteTree(SettingsKey);
+            return;
+        }
+        try {
+            string exe = ExePath;
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(SettingsKey)) {
+                k.SetValue("", L.T("shell.open_file"));
+                k.SetValue("Icon", $"{exe},0");
+                k.SetValue("AppliesTo", "System.FileName:=\"verbump-settings.json\"");
+                using var cmd = k.CreateSubKey("command");
+                cmd.SetValue("", $"\"{exe}\" \"%1\"");
+            }
+        } catch (Exception ex) { Log.Write("ShellIntegration/SetSettingsMenu", ex); }
+    }
+
+    public static void SetDoubleClick(bool enable) {
+        if (MsixEnvironment.IsPackaged) return;
+        try {
+            if (!enable) {
+                using (var dot = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ExtDotKey, writable: true)) {
+                    if (string.Equals(dot?.GetValue("") as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                        dot.DeleteValue("", false);
+                }
+                DeleteTree(ProgIdKey);
+            } else {
+                string exe = ExePath;
+                using (var dot = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ExtDotKey))
+                    dot.SetValue("", ProgId);
+                using (var p = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ProgIdKey)) {
+                    p.SetValue("", "VERSION file");
+                    using (var icon = p.CreateSubKey("DefaultIcon"))
+                        icon.SetValue("", $"{exe},0");
+                    using (var cmd = p.CreateSubKey(@"shell\open\command"))
+                        cmd.SetValue("", $"\"{exe}\" --open-extensionless \"%1\"");
+                }
+            }
+            SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); // SHCNE_ASSOCCHANGED
+        } catch (Exception ex) { Log.Write("ShellIntegration/SetDoubleClick", ex); }
+    }
+}
+
+static class MsixEnvironment {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetCurrentPackageFullName(ref int packageFullNameLength, System.Text.StringBuilder packageFullName);
+
+    const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+
+    public static readonly bool IsPackaged = Detect();
+
+    static bool Detect() {
+        try {
+            int len = 0;
+            int rc = GetCurrentPackageFullName(ref len, null);
+            return rc != APPMODEL_ERROR_NO_PACKAGE;
+        } catch {
+            return false;
+        }
     }
 }
 

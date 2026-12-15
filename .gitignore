@@ -2,6 +2,7 @@
 **/obj/
 **/win-x64/
 /installer/
+/msix/staging/
 /tests/publish-*/
 *.user
 .DS_Store

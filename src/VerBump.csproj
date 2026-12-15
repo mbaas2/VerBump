@@ -10,10 +10,10 @@
     <RootNamespace>VerBump</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="VerBump.DemoRunner\**" />
-    <EmbeddedResource Remove="VerBump.DemoRunner\**" />
-    <Content Remove="VerBump.DemoRunner\**" />
-    <None Remove="VerBump.DemoRunner\**" />
+    <Compile Remove="VerBump.DemoRunner\**;VerBumpShellExt\**" />
+    <EmbeddedResource Remove="VerBump.DemoRunner\**;VerBumpShellExt\**" />
+    <Content Remove="VerBump.DemoRunner\**;VerBumpShellExt\**" />
+    <None Remove="VerBump.DemoRunner\**;VerBumpShellExt\**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,18 +41,6 @@
       <CopyToPublishDirectory>Always</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
-
-  <Target Name="CopyLangSatelliteAssembliesToPublish" AfterTargets="Publish">
-    <MakeDir Directories="$(PublishDir)de;$(PublishDir)en" />
-    <Copy SourceFiles="$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\$(RuntimeIdentifier)\de\VerBump.resources.dll"
-          DestinationFiles="$(PublishDir)de\VerBump.resources.dll"
-          SkipUnchangedFiles="true"
-          Condition="Exists('$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\$(RuntimeIdentifier)\de\VerBump.resources.dll')" />
-    <Copy SourceFiles="$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\$(RuntimeIdentifier)\en\VerBump.resources.dll"
-          DestinationFiles="$(PublishDir)en\VerBump.resources.dll"
-          SkipUnchangedFiles="true"
-          Condition="Exists('$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\$(RuntimeIdentifier)\en\VerBump.resources.dll')" />
-  </Target>
 
 </Project>
 

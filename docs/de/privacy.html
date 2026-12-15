@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Datenschutzerklärung — VerBump</title>
+  <link rel="icon" type="image/x-icon" href="../favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png" />
+  <link rel="alternate" hreflang="de" href="https://mbaas2.github.io/VerBump/de/privacy.html" />
+  <link rel="alternate" hreflang="en" href="https://mbaas2.github.io/VerBump/privacy.html" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css" />
+  <style>
+    :root { color-scheme: light dark; }
+    .navbar-logo { height: 28px; width: 28px; margin-right: .5rem; border-radius: 4px; object-fit: contain; }
+    @media (prefers-color-scheme: dark) {
+      .box { background-color: #1e1e2e; border: 1px solid #333; }
+      footer.footer { background-color: #111; color: #aaa; }
+    }
+  </style>
+</head>
+<body>
+<nav class="navbar is-dark" role="navigation" aria-label="main navigation">
+  <div class="navbar-brand">
+    <a class="navbar-item has-text-weight-bold" href="./">
+      <img class="navbar-logo" src="../VerBumper267.png" alt="VerBump Logo" />
+      VerBump
+    </a>
+  </div>
+  <div class="navbar-end">
+    <div class="navbar-item">
+      <a class="button is-small is-dark" href="../privacy.html">English</a>
+    </div>
+  </div>
+</nav>
+
+<section class="section">
+  <div class="container" style="max-width: 760px;">
+    <h1 class="title">Datenschutzerklärung — VerBump</h1>
+    <p class="subtitle is-6 has-text-grey">Stand: 15. Dezember 2026</p>
+
+    <div class="box content">
+      <h2>Kurzfassung</h2>
+      <p><strong>VerBump erhebt, speichert, überträgt und teilt keinerlei personenbezogene Daten.</strong></p>
+
+      <h2>1. Rein lokale Ausführung</h2>
+      <p>VerBump ist ein lokales Windows-Desktop- und Kommandozeilen-Werkzeug zur Verwaltung von <code>VERSION</code>-Dateien und Versionsnummern in deinen lokalen Projektordnern. Alle Konfigurationsdateien (z. B. <code>VerBump-settings.json</code> und <code>shell-menu.ini</code> unter <code>%APPDATA%\VerBump\</code>) verbleiben ausschließlich auf deinem Gerät.</p>
+
+      <h2>2. Netzwerkzugriffe</h2>
+      <ul>
+        <li><strong>Microsoft-Store-Version:</strong> VerBump baut <strong>keinerlei Netzwerkverbindungen</strong> auf. Updates erfolgen ausschließlich über den Microsoft Store.</li>
+        <li><strong>Standalone-Version (GitHub):</strong> Beim Start prüft die Standalone-Version über die öffentliche GitHub-Releases-API (<code>api.github.com/repos/mbaas2/VerBump/releases/latest</code>), ob eine neuere Version verfügbar ist. Dabei werden keine Benutzerkennungen oder Telemetriedaten übertragen.</li>
+      </ul>
+
+      <h2>3. Analyse, Telemetrie &amp; Drittanbieter</h2>
+      <p>Die App VerBump enthält keine Analyse-Tools, keine Telemetrie, keine automatische Absturzberichterstattung und keine Werbe- oder Tracking-SDKs von Drittanbietern.</p>
+
+      <h2>4. Dateisystem- &amp; Git-Zugriff</h2>
+      <p>VerBump greift ausschließlich auf die Projektordner, Versionsdateien und lokalen Git-Repositories zu, die du ausdrücklich öffnest oder konfigurierst. Dateiinhalte verlassen deinen Rechner zu keinem Zeitpunkt.</p>
+
+      <h2>5. Kontakt</h2>
+      <p>Herausgeber: <strong>DLS Software &amp; Beratung GmbH</strong><br />
+      Projekt-Repository &amp; Issues: <a href="https://github.com/mbaas2/VerBump">https://github.com/mbaas2/VerBump</a><br />
+      Website: <a href="https://mbaas2.github.io/VerBump/de/">https://mbaas2.github.io/VerBump/de/</a></p>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="content has-text-centered is-size-7">
+    <p><a href="./">← Zurück zu VerBump</a></p>
+  </div>
+</footer>
+</body>
+</html>

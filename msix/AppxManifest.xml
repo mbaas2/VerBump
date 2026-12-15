@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  IgnorableNamespaces="uap uap5 rescap desktop4 desktop5 com">
+
+  <!-- Partner Center → Produktverwaltung → Produktidentität (Store ID: 9NW857TDJJZG) -->
+  <Identity
+    Name="DLSSoftwareBeratungGmbH.VerBump"
+    Publisher="CN=59CD9267-1785-420B-87A0-6341E34851B2"
+    Version="__VERSION__"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>VerBump</DisplayName>
+    <PublisherDisplayName>DLS Software &amp; Beratung GmbH</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="de-DE" />
+  </Resources>
+
+  <Applications>
+    <Application Id="VerBump" Executable="VerBump.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="VerBump"
+        Description="Manage VERSION files across projects with staleness detection, Git hooks, and keyboard shortcuts."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square310x310Logo="Assets\LargeTile.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!-- CLI alias: makes `verbump.exe` available in PATH and stable for Git pre-commit hooks -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="VerBump.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="verbump.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+
+        <!-- Native Windows 10/11 Explorer Context Menu (top-level on Windows 11) -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="0001OpenFolder" Clsid="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B101" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory\Background">
+              <desktop5:Verb Id="0002OpenFolderBg" Clsid="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B101" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="0003OpenFile" Clsid="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B102" />
+              <desktop5:Verb Id="0004BumpVersion" Clsid="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B103" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+
+        <!-- Out-of-proc COM surrogate for VerBumpShellExt.dll (shares MSIX AppData virtualization) -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="VerBump Explorer Context Menu">
+              <com:Class Id="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B101" Path="VerBumpShellExt.dll" ThreadingModel="STA" />
+              <com:Class Id="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B102" Path="VerBumpShellExt.dll" ThreadingModel="STA" />
+              <com:Class Id="7E4A8F12-3B61-4C9E-9A25-8D1F4E20B103" Path="VerBumpShellExt.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

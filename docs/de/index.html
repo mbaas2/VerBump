@@ -201,23 +201,29 @@
     <div class="columns is-centered is-vcentered mb-5">
       <div class="column is-6 has-text-centered">
         <figure class="image screenshot-frame">
-          <img data-screenshot="main-de" alt="VerBump Hauptfenster — orange Zeilen zeigen veraltete VERSION" />
+          <img data-screenshot="main-de" alt="VerBump Hauptfenster — eigene Projekt-Icons, orange Zeilen zeigen veraltete VERSION, Statuszeile mit Hook-Badge" />
         </figure>
-        <p class="screenshot-caption has-text-grey">Hauptfenster — Orange = VERSION noch nicht erhöht</p>
+        <p class="screenshot-caption has-text-grey">Hauptfenster — optionale eigene Projekt-Icons, Orange = veraltete VERSION, Listen-Auswahl &amp; Hook-Badge</p>
       </div>
-      <div class="column is-5 has-text-centered">
-        <figure class="image screenshot-frame">
-          <img data-screenshot="settings-de" alt="VerBump Einstellungen" />
-        </figure>
-        <p class="screenshot-caption has-text-grey">Einstellungen mit Git-Hook-Integration</p>
-      </div>
-    </div>
-    <div class="columns is-centered">
       <div class="column is-6 has-text-centered">
         <figure class="image screenshot-frame">
-          <img data-screenshot="hook-de" alt="VerBump Git-pre-commit-Hook-Dialog" />
+          <img data-screenshot="context-de" alt="VerBump Kontextmenü für Git-Tags und Git-Hooks" />
         </figure>
-        <p class="screenshot-caption has-text-grey">Git-pre-commit-Hook — Version bumpen, bevor der Commit rausgeht</p>
+        <p class="screenshot-caption has-text-grey">Zeilen-Kontextmenü — annotierte Git-Tags erstellen &amp; pushen, alle Tags pushen, Hooks verwalten</p>
+      </div>
+    </div>
+    <div class="columns is-centered is-vcentered">
+      <div class="column is-6 has-text-centered">
+        <figure class="image screenshot-frame">
+          <img data-screenshot="hook-de" alt="VerBump Git-pre-commit-Hook-Dialog mit Tag-Checkbox" />
+        </figure>
+        <p class="screenshot-caption has-text-grey">Git-pre-commit-Hook — vor dem Commit bumpen &amp; optional annotierten Tag erzeugen (<code>Alt+T</code>)</p>
+      </div>
+      <div class="column is-6 has-text-centered">
+        <figure class="image screenshot-frame">
+          <img data-screenshot="settings-de" alt="VerBump Einstellungen mit Explorer-Integration und Listen-Hilfe" />
+        </figure>
+        <p class="screenshot-caption has-text-grey">Einstellungen — Format-Strings, benannte Listen, Explorer-Integration &amp; eigene Versionsquellen</p>
       </div>
     </div>
   </div>
@@ -233,18 +239,17 @@
         <div class="box has-text-centered">
           <span class="feature-icon">⌨</span>
           <h3 class="title is-5">Tastaturgesteuert</h3>
-          <p>Mit <strong>Alt+A–Z</strong> oder <strong>Alt+0–9</strong> direkt zum Projekt springen.
-             Version mit <strong>Strg+1–4</strong> erhöhen. Ohne Maus.</p>
+          <p>Mit <strong>Alt+A–Z</strong> oder <strong>Alt+0–9</strong> direkt zum Projekt springen,
+             Version mit <strong>Strg+1–4</strong> erhöhen, mit <strong>Strg+Z</strong> rückgängig machen. Ohne Maus.</p>
         </div>
       </div>
 
       <div class="column is-4">
         <div class="box has-text-centered">
           <span class="feature-icon">📋</span>
-          <h3 class="title is-5">Mehrere Schemas</h3>
-          <p>Unterstützt <strong>SemVer</strong>, <strong>CalVer</strong>
-             und vollständig anpassbare <strong>sequentielle</strong> Schemas —
-             pro Projekt konfigurierbar.</p>
+          <h3 class="title is-5">Flexible Schemas &amp; Quellen</h3>
+          <p>Unterstützt <strong>SemVer</strong>, <strong>CalVer</strong>, benannte Listen mit Bereichen
+             und eigene Format-Strings — für <code>VERSION</code>-Dateien oder beliebige Textdateien über <strong>Quelle…</strong>.</p>
         </div>
       </div>
 
@@ -289,20 +294,20 @@
       <div class="column is-4">
         <div class="box has-text-centered">
           <span class="feature-icon">🪝</span>
-          <h3 class="title is-5">Git pre-commit Hook</h3>
-          <p>Hook direkt aus den Einstellungen installieren — VerBump blockiert den Commit,
-             wenn VERSION veraltet ist, und öffnet sich automatisch zum Erhöhen.</p>
+          <h3 class="title is-5">Git-Hooks &amp; annotierte Tags</h3>
+          <p>Hooks per 1-Klick über Statuszeilen-Badge, Kontextmenü oder Einstellungen verwalten.
+             Annotierte Git-Tags (<code>git tag -a</code>) direkt im Hook-Dialog (<code>Alt+T</code>)
+             oder per Rechtsklick-Kontextmenü erstellen und pushen.</p>
         </div>
       </div>
 
       <div class="column is-4">
         <div class="box has-text-centered">
           <span class="feature-icon">🖱</span>
-          <h3 class="title is-5">Explorer-Kontextmenü</h3>
-          <p>Rechtsklick auf Ordner oder <code>VERSION</code>-Datei: VerBump öffnen oder
-             Major&thinsp;/&thinsp;Minor&thinsp;/&thinsp;Patch lautlos erhöhen — kein Fenster, nur eine kurze Benachrichtigung.</p>
-          <p class="is-size-7 has-text-grey mt-2">Installation erforderlich. Settings-Dateien müssen <code>verbump-settings.json</code> heißen, damit der Kontextmenü-Eintrag erscheint.</p>
-          <p class="is-size-7 has-text-grey mt-2"><strong>Tipp — Doppelklick zum Öffnen:</strong> Option <em>Doppelklick auf VERSION-Dateien öffnet VerBump</em> bei der Installation aktivieren. Registriert VerBump als Standard-Handler für Dateien ohne Extension (pro Benutzer, kein Admin nötig, wird bei Deinstallation rückgängig gemacht).</p>
+          <h3 class="title is-5">Explorer-Integration</h3>
+          <p>Rechtsklick auf Ordner, <code>VERSION</code>-Datei oder <code>verbump-settings.json</code>: VerBump öffnen oder
+             Major&thinsp;/&thinsp;Minor&thinsp;/&thinsp;Patch lautlos erhöhen — oder <code>VERSION</code>-Dateien direkt per Doppelklick öffnen.</p>
+          <p class="is-size-7 has-text-grey mt-2">Jede Option lässt sich jederzeit in den <strong>Einstellungen</strong> oder bei der Installation umschalten (pro Benutzer, kein Admin nötig — funktioniert auch mit der portablen <code>.exe</code>). Andere Dateien ohne Extension (z. B. <code>LICENSE</code>, <code>Makefile</code>) öffnen automatisch Windows' <em>„Öffnen mit“</em>-Dialog.</p>
         </div>
       </div>
 
@@ -311,8 +316,8 @@
           <span class="feature-icon">⚡</span>
           <h3 class="title is-5">Automatisierbar</h3>
           <p>Vollständige Kommandozeilenschnittstelle: <code>VERSION</code>-Pfad übergeben,
-             alternative Settings laden, lautlos erhöhen mit <code>--bump=1/2/3</code>,
-             Aktualität prüfen mit <code>--check</code> — skriptbar aus jedem Werkzeug.</p>
+             alternative Settings laden, lautlos erhöhen mit <code>--bump=1..4</code>, Sprache wählen mit <code>--lang=de/en</code>
+             oder Aktualität prüfen mit <code>--check</code>.</p>
         </div>
       </div>
 
@@ -329,11 +334,14 @@
     <div class="content mb-6">
       <h3>Erste Schritte</h3>
       <ol>
-        <li><code>VerBump.exe</code> herunterladen und beliebig ablegen.</li>
-        <li>Starten — beim ersten Start wird <code>settings.json</code> in
+        <li>Installer oder portable <code>VerBump.exe</code> herunterladen und beliebig ablegen.</li>
+        <li>Starten — beim ersten Start wird eine Standard-<code>VerBump-settings.json</code> in
             <code>%APPDATA%\VerBump\</code> angelegt.</li>
-        <li>Einstellungen öffnen (Schaltfläche <strong>Einstellungen</strong>) und Projekte hinzufügen.</li>
-        <li>Jedes Projekt benötigt eine einfache Text-Datei <code>VERSION</code> im Stammverzeichnis.</li>
+        <li>Einstellungen über <em>Datei › Einstellungen</em> (<kbd>Strg</kbd>+<kbd>,</kbd>) öffnen, Projekte hinzufügen
+            und bei Bedarf die Explorer-Integration (Kontextmenüs &amp; Doppelklick) aktivieren.</li>
+        <li>Jedes Projekt nutzt entweder eine einfache Textdatei <code>VERSION</code> im Stammverzeichnis
+            oder eine beliebige Textdatei über <strong>Quelle…</strong> (z. B. <code>package.json</code>, Build-Skripte).
+            Optional lässt sich in den Einstellungen pro Projekt ein eigenes Icon (<code>.ico</code>, <code>.png</code>, <code>.jpg</code>, <code>.bmp</code>) hinterlegen.</li>
       </ol>
     </div>
 
@@ -348,18 +356,19 @@
           <tbody>
             <tr>
               <td><strong>Wenige Projekte</strong>, die man gemeinsam im Blick behalten möchte</td>
-              <td>Alle in die Standard-<code>settings.json</code> eintragen. Ein Blick zeigt alles.</td>
+              <td>Alle in die Standard-Einstellungen eintragen. Ein Blick zeigt alles; über <em>Bearbeiten › Auf höchste sync.</em>
+                  lassen sich Versionen angleichen und über <em>Ansicht</em> veraltete/aktuelle Projekte filtern.</td>
             </tr>
             <tr>
               <td><strong>Viele Repos</strong>, aber man arbeitet immer nur an einem</td>
-              <td>Rechtsklick auf eine <code>VERSION</code>-Datei → <em>In VerBump öffnen</em>.
-                  Kein Setup nötig. Über den <strong>+</strong>-Button in der Toolbar lässt sich das Projekt
-                  bei Bedarf dauerhaft in die settings.json übernehmen.</td>
+              <td>Rechtsklick (oder Doppelklick) auf eine <code>VERSION</code>-Datei — kein Setup nötig.
+                  VerBump sucht automatisch nach einer lokalen <code>verbump-settings.json</code> / <code>.json5</code>
+                  aufwärts bis zum Git-Root. Über das <em>Datei</em>-Menü lassen sich Favoriten speichern oder das Projekt dauerhaft aufnehmen.</td>
             </tr>
             <tr>
               <td><strong>Zusammengehörige Projektgruppen</strong> (z. B. Backend + Mobile + Shared Lib)</td>
-              <td>Pro Gruppe eine eigene <code>verbump-settings.json</code> anlegen. Mit
-                  <em>Datei › Settings-Datei öffnen</em> wechseln — die letzten werden gemerkt.
+              <td>Pro Gruppe eine eigene <code>verbump-settings.json</code> anlegen (relative Pfade werden unterstützt). Mit
+                  <em>Datei › Settings-Datei öffnen</em> wechseln — Verlauf und Favoriten werden gemerkt.
                   Der Name <code>verbump-settings.json</code> aktiviert außerdem den Explorer-Kontextmenü-Eintrag.</td>
             </tr>
           </tbody>
@@ -382,13 +391,14 @@
             <tr><td>[sem]</td><td>SemVer-Kurzform — wird zu <code>[{#major}.{#minor}.{#patch}]</code> erweitert</td><td>1.2.3</td></tr>
             <tr><td>{#name}</td><td>Numerischer Zähler — ein Bump-Button erhöht ihn um 1</td><td><code>{#major}.{#minor}</code> → 1.0</td></tr>
             <tr><td>{YYYY} {YY} {MM} {DD}</td><td>Datums-Tokens — bei jedem Refresh automatisch befüllt, kein Button</td><td><code>{YYYY}.{MM}.{#build}</code> → 2026.03.0</td></tr>
-            <tr><td>{wert1|wert2|wert3}</td><td>Inline-Liste — Bump-Button durchläuft die Werte</td><td><code>{alpha|beta|prod}</code> → alpha</td></tr>
-            <tr><td>{listenname}</td><td>Benannte Liste — Werte global unter <em>Einstellungen → Lists</em> definiert</td><td><code>{stage}</code></td></tr>
+            <tr><td>{wert1|wert2|wert3}</td><td>Inline-Liste — Bump-Button durchläuft die Werte; unterstützt Bereiche wie <code>{a-c}</code></td><td><code>{alpha|beta|prod}</code> → alpha</td></tr>
+            <tr><td>{listenname}</td><td>Benannte Liste — global unter <em>Einstellungen → Listen</em>, unterstützt Bereichsexpansion (<code>-alpha{1-3}</code>, <code>v{01-09}</code>)</td><td><code>{stage}</code></td></tr>
             <tr><td>[*N]</td><td>Freitext-Feld, max. N Zeichen — ein Bump-Button</td><td><code>[*8]</code></td></tr>
             <tr><td>[…]</td><td><strong>Reset-Gruppe</strong> — wird ein Token erhöht, werden alle folgenden Tokens der Gruppe auf ihren Standardwert zurückgesetzt (0 bzw. erster Listenwert)</td><td><code>[{#major}.{#minor}.{#patch}]</code></td></tr>
           </tbody>
         </table>
       </div>
+      <p class="is-size-7 has-text-grey">Tipp: Mit <kbd>Strg</kbd>+<kbd>Leertaste</kbd> im Formatfeld der Einstellungen lassen sich Bausteine und benannte Listen direkt einfügen.</p>
       <p><strong>Beispiele:</strong></p>
       <div class="table-container">
         <table class="table is-bordered is-narrow scheme-table">
@@ -405,6 +415,46 @@
          automatisch migriert — keine Änderungen an der <code>settings.json</code> erforderlich.</p>
     </div>
 
+    <!-- Eigene Versionsquellen -->
+    <div class="content mb-6" id="version-source">
+      <h3>Eigene Versionsquellen (Quelle…)</h3>
+      <p>
+        Nicht jedes Projekt pflegt seine Version in einer separaten <code>VERSION</code>-Datei.
+        Über <strong>Quelle…</strong> in den Einstellungen kann VerBump die Version direkt aus einer
+        beliebigen Textdatei lesen und dort aktualisieren — etwa aus <code>package.json</code>,
+        <code>.csproj</code>, Build-Dateien oder Quelltexten.
+      </p>
+      <ol>
+        <li>Einstellungen öffnen, Projekt wählen und neben dem Format-Feld auf <strong>Quelle…</strong> klicken.</li>
+        <li>Beliebige Textdatei im Projektordner auswählen. VerBump erkennt gängige <code>version</code>-Einträge
+            automatisch — alternativ einfach den Versionswert im Text markieren und
+            <strong>Regel aus markiertem Wert erzeugen</strong> klicken.</li>
+        <li>VerBump erzeugt einen regulären Ausdruck mit benannter Gruppe <code>(?&lt;version&gt;…)</code>
+            und zeigt live die erkannte Version an.</li>
+      </ol>
+      <div class="has-text-centered my-5">
+        <figure class="image screenshot-frame">
+          <img data-screenshot="source-de" alt="VerBump Quelle-Dialog zum Auslesen einer Version aus package.json" />
+        </figure>
+        <p class="screenshot-caption has-text-grey">Quelle…-Dialog — automatisch erkannte Versionsregel mit Live-Vorschau</p>
+      </div>
+      <p>
+        <strong>Mehrere Dateien automatisch mitpflegen (Mitpflegen…):</strong>
+        Wenn dieselbe Versionsnummer in mehreren Dateien gleichzeitig gepflegt werden soll (z. B. <code>VERSION</code>
+        als Primärquelle plus <code>package.json</code>, <code>.csproj</code> oder Build-Skripte), lassen sich über
+        <strong>Mitpflegen…</strong> beliebig viele weitere Ziel-Dateien mit demselben Regel-Dialog hinterlegen.
+        Beim Speichern, beim lautlosen Bump und im Git-Hook aktualisiert VerBump alle verknüpften Dateien automatisch
+        mit (und stagt sie im Hook-Modus direkt mit). Weicht eine Datei ab, markiert VerBump das Projekt als veraltet
+        und zieht alle Dateien beim nächsten Speichern wieder glatt.
+      </p>
+      <p class="is-size-7 has-text-grey">
+        <strong>Sicher umgesetzt:</strong> VerBump schreibt nur, wenn das Muster <em>genau einmal</em> trifft,
+        erhält die ursprüngliche Datei-Kodierung, ersetzt die Datei atomar über eine Temp-Datei (optional mit <code>.bak</code>-Backup)
+        und bricht ab, falls die Datei seit dem Laden extern geändert wurde.
+        <em>Hinweis:</em> Git-pre-commit-Hooks gelten aktuell nur für klassische <code>VERSION</code>-Dateien.
+      </p>
+    </div>
+
     <!-- Tastaturkürzel -->
     <div class="content mb-6">
       <h3>Tastaturkürzel</h3>
@@ -415,44 +465,84 @@
             <tr><td><kbd>Alt</kbd>+<kbd>A</kbd>–<kbd>Z</kbd></td><td>Zu Projekt 1–26 springen</td></tr>
             <tr><td><kbd>Alt</kbd>+<kbd>0</kbd>–<kbd>9</kbd></td><td>Zu Projekt 27–36 springen</td></tr>
             <tr><td><kbd>Strg</kbd>+<kbd>1</kbd>–<kbd>4</kbd></td><td>Versionsteil 1–4 erhöhen</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>↓</kbd></td><td>Auswahlmenü für Listen-Token öffnen</td></tr>
+            <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd></td><td>Letzte Versionsänderung rückgängig machen</td></tr>
+            <tr><td><kbd>Strg</kbd>+<kbd>I</kbd></td><td>Aktualitäts-Details für das ausgewählte Projekt anzeigen</td></tr>
+            <tr><td><kbd>F2</kbd></td><td>Einstellungen für das ausgewählte Projekt öffnen</td></tr>
+            <tr><td><kbd>Strg</kbd>+<kbd>,</kbd></td><td>Einstellungen öffnen</td></tr>
+            <tr><td><kbd>Strg</kbd>+<kbd>Leertaste</kbd></td><td>Formatbaustein einfügen (im Formatfeld der Einstellungen)</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>Checkbox <em>Tag … erzeugen</em> umschalten (im Git-Hook-Dialog)</td></tr>
             <tr><td><kbd>Strg</kbd>+<kbd>Pos1</kbd> / <kbd>Ende</kbd></td><td>Zum ersten / letzten Projekt</td></tr>
             <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Zwischen Projekten navigieren</td></tr>
-            <tr><td><kbd>Enter</kbd></td><td>Version speichern</td></tr>
+            <tr><td><kbd>Enter</kbd></td><td>Version speichern (bzw. Bump &amp; Commit im Hook-Modus)</td></tr>
             <tr><td><kbd>Escape</kbd></td><td>Abbrechen / Änderungen verwerfen</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <!-- Git pre-commit Hook -->
-    <div class="content mb-6">
-      <h3>Git pre-commit Hook</h3>
+    <!-- Git-Hooks & Tagging -->
+    <div class="content mb-6" id="git-hooks">
+      <h3>Git-Hooks &amp; annotierte Tags</h3>
       <p>
-        VerBump kann als <code>pre-commit</code>-Wächter eingesetzt werden: Ist eine Quelldatei
-        neuer als <code>VERSION</code>, wird der Commit blockiert und VerBump öffnet sich
-        automatisch zum Erhöhen.
+        VerBump integriert sich direkt in Git, damit weder Versions-Bump noch Release-Tag vergessen werden:
+        Ein <code>pre-commit</code>-Hook prüft vor jedem Commit, ein optionaler <code>post-commit</code>-Hook erzeugt
+        annotierte Git-Tags (<code>git tag -a</code>), und über das Zeilen-Kontextmenü im Hauptfenster lassen sich
+        Tags jederzeit erstellen und pushen.
       </p>
-      <p><strong>Einrichten:</strong> Einstellungen öffnen, Projekt auswählen, auf
-         <strong>Git-Hook installieren</strong> klicken. VerBump schreibt ein kleines Skript in
-         <code>.git/hooks/pre-commit</code> — vorhandene Hook-Inhalte bleiben erhalten.
-         Entfernen geht genauso über <strong>Git-Hook entfernen</strong>.</p>
+      <p><strong>Einrichten (drei Wege):</strong></p>
+      <ul>
+        <li><strong>Statuszeilen-Badge (am schnellsten):</strong> Rechts unten im Hauptfenster auf
+            <code>Hook: aus · installieren</code>, <code>Hook: ⚠ aktualisieren</code> (erscheint automatisch bei
+            verschobenem EXE-Pfad oder veraltetem Hook) oder <code>Hook: ✓</code> klicken.</li>
+        <li><strong>Zeilen-Kontextmenü:</strong> Rechtsklick auf eine Projektzeile → <em>Git-Hook installieren / aktualisieren / entfernen</em>.</li>
+        <li><strong>Einstellungen:</strong> Projekt auswählen und <strong>Git-Hook installieren</strong> / <strong>Git-Hook entfernen</strong> klicken.</li>
+      </ul>
+      <p class="is-size-7 has-text-grey">
+        VerBump schreibt klar markierte Blöcke in <code>.git/hooks/pre-commit</code> und <code>.git/hooks/post-commit</code> —
+        vorhandene Hook-Skripte bleiben erhalten und werden beim Entfernen sauber wieder bereinigt.
+        Git-Hooks gelten für Projekte mit klassischer <code>VERSION</code>-Datei (nicht für benutzerdefinierte <code>versionSource</code>-Dateien).
+      </p>
+
+      <h4>So läuft der Hook- &amp; Tagging-Workflow ab</h4>
+      <ol>
+        <li>Du startest <code>git commit</code> (im Terminal, VS Code, GitKraken usw.).</li>
+        <li>Ist <code>VERSION</code> noch nicht gestagt, öffnet sich VerBump im Git-Hook-Modus nur für dieses Projekt.</li>
+        <li>Sobald du die Version erhöhst, erscheint direkt die Checkbox <strong>Tag v… erzeugen</strong> (<kbd>Alt</kbd>+<kbd>T</kbd>)
+            und merkt sich deine Auswahl pro Repository.</li>
+        <li>Mit <strong>✓ Bump &amp; Commit</strong> speichert und stagt VerBump die neue <code>VERSION</code>, lässt den Commit
+            durchlaufen und legt bei aktivierter Checkbox über den <code>post-commit</code>-Hook automatisch einen annotierten Tag
+            (<code>git tag -a</code>) auf dem neuen Commit an.</li>
+      </ol>
+
+      <h4>Tags erstellen &amp; pushen über das Zeilen-Kontextmenü</h4>
+      <p>
+        Ein Rechtsklick auf eine Projektzeile in einem Git-Repo bietet alle Tag-Aktionen für die aktuelle Version:
+      </p>
+      <ul>
+        <li><strong>🏷 Tag v… erstellen</strong> — legt einen annotierten Tag (<code>git tag -a</code>) auf <code>HEAD</code> an
+            (erkennt bereits lokal vorhandene Tags automatisch und zeigt <em>existiert bereits</em>).</li>
+        <li><strong>🏷 Tag v… erstellen + pushen</strong> / <strong>🏷 Tag v… pushen</strong> — erstellt und pusht den Tag zu <code>origin</code>
+            oder pusht einen bereits lokal vorhandenen Tag direkt.</li>
+        <li><strong>🏷 Alle Tags pushen</strong> — pusht alle lokalen Tags (<code>git push origin --tags</code>).</li>
+      </ul>
+
       <p>Der Hook ruft VerBump mit <code>--check</code> auf. Manuell möglich:</p>
       <pre><code>VerBump.exe --check               # Projekt im aktuellen Verzeichnis prüfen
 VerBump.exe --check C:\mein\Projekt</code></pre>
       <p>Exit-Code <code>0</code> = VERSION aktuell &nbsp;·&nbsp; <code>1</code> = veraltet (Commit blockiert).</p>
       <p>
-        Der Hook-Dialog zeigt nur das betroffene Projekt (nicht alle Projekte aus den Settings).
-        Es stehen drei Buttons zur Verfügung:
+        Im Hook-Dialog stehen drei Buttons zur Verfügung:
       </p>
       <ul>
-        <li><strong>✓ Bump &amp; Commit</strong> — Version erhöhen und Commit durchlassen.</li>
-        <li><strong>↷ Jetzt überspringen</strong> — diesen Commit ohne Bump durchlassen
+        <li><strong>✓ Bump &amp; Commit</strong> — Version speichern &amp; stagen, Commit durchlassen (und bei Bedarf taggen).</li>
+        <li><strong>↷ Commit ohne Bump</strong> — diesen Commit ohne Bump durchlassen
             (nützlich für WIP-Commits oder reine Doku-Änderungen).</li>
         <li><strong>✗ Commit stoppen</strong> — Commit abbrechen (Exit&nbsp;1).</li>
       </ul>
       <p>
         <strong>Corporate-Deployments:</strong> Um Bumping bei jedem Commit zu erzwingen und
-        <em>Jetzt überspringen</em> zu deaktivieren, Datei
+        <em>Commit ohne Bump</em> zu deaktivieren, Datei
         <code>C:\ProgramData\VerBump\policy.json</code> anlegen:
       </p>
       <pre><code>{ "allowHookBypass": false }</code></pre>
@@ -464,11 +554,11 @@ VerBump.exe --check C:\mein\Projekt</code></pre>
       </p>
       <div class="notification is-info is-light mt-4">
         <strong>Der Hook passt zu jedem Commit-Stil.</strong>
-        Bei WIP-Commits oder reinen Doku-Änderungen einfach <strong>Jetzt überspringen</strong>
+        Bei WIP-Commits oder reinen Doku-Änderungen einfach <strong>Commit ohne Bump</strong>
         klicken — kein <code>git commit --no-verify</code> nötig. Der Bump-Dialog erscheint
         immer dann, wenn eine Quelldatei neuer als die aktuelle VERSION ist — als sanfte
         Erinnerung, nicht als unbedingter Blocker. Teams, die Bumping bei jedem Commit
-        erzwingen müssen, können <em>Jetzt überspringen</em> über die Policy-Datei oben
+        erzwingen müssen, können <em>Commit ohne Bump</em> über die Policy-Datei oben
         deaktivieren.
       </div>
     </div>
@@ -483,8 +573,9 @@ VerBump.exe --check C:\mein\Projekt</code></pre>
             <tr><td>VerBump.exe C:\pfad\zum\projekt</td><td>VerBump öffnen, Projekt vorselektiert</td></tr>
             <tr><td>VerBump.exe C:\pfad\VERSION</td><td>Dasselbe — akzeptiert auch die VERSION-Datei direkt</td></tr>
             <tr><td>--check [pfad]</td><td>Lautlos Exit 0 wenn aktuell, UI öffnen und Exit 1 wenn veraltet</td></tr>
-            <tr><td>--bump=1 / 2 / 3</td><td>Teil 1/2/3 lautlos erhöhen (SemVer: Major/Minor/Patch) + Toast-Meldung</td></tr>
-            <tr><td>--settings=&lt;pfad&gt;</td><td>Einstellungen aus alternativer JSON-Datei laden</td></tr>
+            <tr><td>--bump=1 / 2 / 3 / 4</td><td>Teil 1–4 lautlos erhöhen (SemVer: Major/Minor/Patch/Liste) + Toast-Meldung</td></tr>
+            <tr><td>--settings=&lt;pfad&gt;</td><td>Einstellungen aus alternativer JSON-/JSON5-Datei laden</td></tr>
+            <tr><td>--lang=&lt;xx&gt;</td><td>UI-Sprache erzwingen (z. B. <code>de</code>, <code>en</code>)</td></tr>
           </tbody>
         </table>
       </div>
@@ -547,6 +638,10 @@ Files: *.bak  *.tmp  *.log</code></pre>
       <a class="button is-small" href="https://github.com/sponsors/mbaas2"
          target="_blank" rel="noopener">
         ❤ Dieses Projekt sponsern
+      </a>
+      <a class="button is-small is-warning is-light ml-2" href="https://buymeacoffee.com/mbaas"
+         target="_blank" rel="noopener">
+        ☕ Buy me a coffee
       </a>
     </p>
     <p class="footer-note">

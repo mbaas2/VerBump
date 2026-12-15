@@ -39,6 +39,30 @@ try {
     ExpectVersion("Ambiguous source is unchanged", document + document, File.ReadAllText(sourcePath));
 } finally { File.Delete(sourcePath); }
 
+string syncDir = Path.Combine(Path.GetTempPath(), "verbump-sync-test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(syncDir);
+try {
+    File.WriteAllText(Path.Combine(syncDir, "package.json"), "{\r\n  \"version\": \"1.2.3\"\r\n}\r\n");
+    File.WriteAllText(Path.Combine(syncDir, "app.csproj"), "<Project><Version>1.2.0</Version></Project>\r\n");
+    var entry = new ProjectEntry {
+        Path = syncDir,
+        SyncTargets = [
+            new TextVersionSource("package.json", @"^  ""version"": ""(?<version>[^\r\n]+?)""\r?$"),
+            new TextVersionSource("app.csproj", @"^<Project><Version>(?<version>[^<]+)</Version></Project>\r?$"),
+        ]
+    };
+    var drift = TextVersionSource.FindSyncDrift(entry, syncDir, "1.2.3");
+    if (drift.Count != 1 || !drift[0].Contains("app.csproj"))
+        throw new Exception($"Expected 1 drift entry for app.csproj, got: {string.Join("; ", drift)}");
+    var written = TextVersionSource.WriteSyncTargets(entry, syncDir, "1.2.4", backup: false);
+    if (written.Count != 2)
+        throw new Exception($"Expected 2 synced files, got {written.Count}.");
+    ExpectVersion("Synced package.json", "1.2.4", entry.SyncTargets[0].Read(Path.Combine(syncDir, "package.json")));
+    ExpectVersion("Synced app.csproj", "1.2.4", entry.SyncTargets[1].Read(Path.Combine(syncDir, "app.csproj")));
+    if (TextVersionSource.FindSyncDrift(entry, syncDir, "1.2.4").Count != 0)
+        throw new Exception("Expected zero drift after WriteSyncTargets.");
+} finally { Directory.Delete(syncDir, recursive: true); }
+
 Console.WriteLine("VerBump checks passed.");
 
 static void ExpectVersion(string scenario, string expected, string actual) {
