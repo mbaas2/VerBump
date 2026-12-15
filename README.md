@@ -3,6 +3,7 @@
 **Version file manager for Windows developers**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9NW857TDJJZG-0078D4?logo=microsoft)](https://apps.microsoft.com/detail/9NW857TDJJZG)
 [![GitHub release](https://img.shields.io/github/v/release/mbaas2/VerBump)](https://github.com/mbaas2/VerBump/releases/latest)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-pink?logo=github-sponsors)](https://github.com/sponsors/mbaas2)
 
@@ -32,9 +33,14 @@ ones in orange, and lets you bump with a single keystroke — before every push.
 - **Zero dependencies** — single self-contained `.exe`, no .NET runtime installation needed
 - **CLI arguments** — `--check`, `--bump=1..4`, `--settings=<path>`, `--lang=<xx>`, or pass a project path directly
 
-## Download
+## Download & Installation
 
-→ **[Latest release](https://github.com/mbaas2/VerBump/releases/latest)**
+- **Microsoft Store (recommended):** [Get VerBump from the Microsoft Store](https://apps.microsoft.com/detail/9NW857TDJJZG) — signed MSIX package with automatic updates, native Windows 11 Explorer context menu, and `verbump.exe` CLI alias in `PATH`.
+- **WinGet:**
+  ```powershell
+  winget install 9NW857TDJJZG -s msstore
+  ```
+- **GitHub Releases (Installer / Portable):** → **[Latest release](https://github.com/mbaas2/VerBump/releases/latest)**
 
 Windows 10/11 · x64 · Self-contained
 
